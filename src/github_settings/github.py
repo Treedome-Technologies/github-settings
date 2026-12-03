@@ -54,6 +54,8 @@ mutation($input: UpdateRepositoryInput!) {
   updateRepository(input: $input) { repository { id } }
 }
 """
+# The only HTTP methods ever sent, spelled exactly.
+METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 # The only keys REPO_MUTATION's input may hold: the repo's ID and the settings
 # REST can't change (REQ-017).
 MUTATION_INPUT = {
@@ -367,7 +369,10 @@ def change_refused(method: str, path: str, body: Any) -> str:
     change_refused
 
     Finds why a request would rename, transfer or delete something, or would
-    change more through updateRepository than REQ-017 allows.
+    change more through updateRepository than REQ-017 allows. A repo itself
+    is /repos/OWNER/REPO or /repositories/ID, an org itself /orgs/ORG or
+    /organizations/ID; a transfer is any request to /repos/OWNER/REPO/transfer.
+    A GET changes nothing (make_api refuses one with a body).
 
     Args:
         method (str): The HTTP method.
@@ -377,21 +382,26 @@ def change_refused(method: str, path: str, body: Any) -> str:
     Returns:
         str: Why it's refused, or "" when it's allowed.
     """
+    if method == "GET":
+        return ""
     parts = segments(path)
     kind = parts[0] if parts else ""
-    itself = (kind == "repos" and len(parts) == 3) or (
-        kind == "orgs" and len(parts) == 2
+    repo = (kind == "repos" and len(parts) == 3) or (
+        kind == "repositories" and len(parts) == 2
     )
-    if "transfer" in parts:
+    org = kind in ("orgs", "organizations") and len(parts) == 2
+    if kind == "repos" and len(parts) == 4 and parts[3] == "transfer":
         return "a transfer"
-    if method == "DELETE" and itself:
+    if method == "DELETE" and (repo or org):
         return "a delete of a repo or org"
-    if method == "PATCH" and kind == "repos" and itself and "name" in (body or {}):
+    if method == "PATCH" and repo and "name" in (body or {}):
         return "a rename"
-    # A GraphQL request reaches here only after own_graphql passed it, so its
-    # body is a dict with "query" and "variables".
-    if is_graphql(path) and body["query"] == REPO_MUTATION:
-        variables = body["variables"]
+    if (
+        is_graphql(path)
+        and isinstance(body, dict)
+        and body.get("query") == REPO_MUTATION
+    ):
+        variables: Any = body.get("variables")
         given = variables.get("input") if isinstance(variables, dict) else None
         if not (
             isinstance(given, dict)
@@ -432,7 +442,8 @@ def make_api(token: str, writes: bool = False) -> Api:
     make_api
 
     Builds a function that calls the GitHub API with the given token. It
-    refuses: a GET with a body or to GraphQL; any GraphQL request but the
+    refuses: any method but GET, POST, PUT, PATCH and DELETE; a GET with a
+    body (a GET to GraphQL fails the next rule); any GraphQL request but the
     tool's own query (or, when writes is True, its mutation); unless writes
     is True, any other request but a GET, so a check can't change anything;
     any request body that would touch visibility; and any rename, transfer or
@@ -448,8 +459,10 @@ def make_api(token: str, writes: bool = False) -> Api:
     """
 
     def api(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
-        if method == "GET" and (body is not None or is_graphql(path)):
-            raise ValueError(f"refusing GET {path}: a GET has no body, nor GraphQL")
+        if method not in METHODS:
+            raise ValueError(f"refusing {method!r} {path}: not a method this tool uses")
+        if method == "GET" and body is not None:
+            raise ValueError(f"refusing GET {path}: a GET has no body")
         if is_graphql(path):
             if not own_graphql(method, path, body, writes):
                 raise ValueError(f"refusing {method} {path}: not the tool's GraphQL")

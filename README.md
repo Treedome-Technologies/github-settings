@@ -106,7 +106,8 @@ In the repo that runs the daily check, under **Settings → Secrets and variable
 - Never changes visibility: requests with a top-level `private`, `visibility` or `archived` key (for GraphQL, in its variables or their `input`) are refused before they're sent.
 - A check can't change anything: without `--apply`, every request but a GET or the tool's own GraphQL query is refused before it's sent. A GET never has a body or goes to GraphQL.
 - Sends GraphQL only its own fixed documents, matched exactly: the repo query, and with `--apply` the `updateRepository` mutation, whose input may hold only the repo's ID and the three settings REST can't change.
-- Never renames, transfers or deletes: a repo's PATCH with `name`, a DELETE of a repo or org itself, and any path with a `/transfer` segment are refused before they're sent.
+- Never renames, transfers or deletes: a repo's PATCH with `name`, a DELETE of a repo or org itself (also through the `/repositories/{id}` and `/organizations/{id}` aliases), and any request to GitHub's transfer endpoint (`/repos/{owner}/{repo}/transfer`) are refused before they're sent.
+- Sends only GET, POST, PUT, PATCH and DELETE; any other method is refused.
 - The CI run never runs in a public repo: `--ci` reads the repo in `GITHUB_REPOSITORY` before any check and refuses to start unless it's private, failing closed when the variable is unset or malformed, no token's owner matches, or the read fails.
 - By default the CI run can't change anything: `--ci --apply` refuses to start unless the policy sets `allow_ci_apply`, and the apps above are read-only.
 - Sends the token only to `https://api.github.com`: a path that could change the host is refused.
