@@ -2,7 +2,7 @@
 
 REQ-016 and REQ-017 (GraphQL only where REST can't), REQ-010 (no mutation
 without --apply), REQ-035 (visibility guard on GraphQL variables), and
-REQ-003/006/007/015/021 for the Sponsor button, Discussions, issue creation, org
+REQ-003/006/007/015/022 for the Sponsor button, Discussions, issue creation, org
 budgets, the push protection link and public org membership.
 """
 
@@ -83,7 +83,10 @@ REST_NAMES = {
 
 
 def test_graphql_reads_only_what_rest_cannot_read(gs: Harness) -> None:
-    """REQ-016: no setting a check reads through GraphQL is in REST's repo answer."""
+    """REQ-016: no setting a check reads through GraphQL is in REST's repo answer.
+
+    REST_NAMES is the test's own guess at each setting's REST name.
+    """
     fake = FakeGitHub()
     gs.run([], fake)
     queries = [b["query"] for _, p, b in fake.calls if p == "/graphql"]
@@ -95,7 +98,11 @@ def test_graphql_reads_only_what_rest_cannot_read(gs: Harness) -> None:
 
 
 def test_graphql_changes_only_what_rest_cannot_change(gs: Harness) -> None:
-    """REQ-017: no setting --apply changes through GraphQL is in REST's repo PATCH."""
+    """REQ-017: no setting --apply changes through GraphQL is in REST's repo PATCH.
+
+    REST_NAMES is the test's own guess at each setting's REST name; a body field
+    GitHub adds under another name fails --check-api's body diff (REQ-025).
+    """
     fake = FakeGitHub()
     gs.run(["--apply"], fake)
     changed = {k for _, _, b in fake.mutations() for k in b["variables"]["input"]}

@@ -273,8 +273,17 @@ def test_update_repository_input_only_id_and_graphql_settings(
     refused_with_writes(gs, "POST", "/graphql", body)
 
 
+SPELLINGS = ["/REPOS/octo-user/pub", "/repos/octo-user/pub/", "//repos/octo-user/pub"]
+
+
 @pytest.mark.parametrize(
-    "path", ["/repos/octo-user/pub", "/repos/acme/orgpub", "/repos/octo-user/pub?x=1"]
+    "path",
+    [
+        "/repos/octo-user/pub",
+        "/repos/acme/orgpub",
+        "/repos/octo-user/pub?x=1",
+        *SPELLINGS,
+    ],
 )
 def test_repo_rename_refused(gs: Harness, path: str) -> None:
     """REQ-035: a repo's PATCH body with name (a rename) is refused."""
@@ -304,6 +313,7 @@ def test_name_allowed_where_it_renames_nothing(
         "/repos/acme/orgpub",
         "/orgs/acme",
         "/repos/octo-user/pub?x=1",
+        *SPELLINGS,
     ],
 )
 def test_delete_of_a_repo_or_org_refused(gs: Harness, path: str) -> None:
@@ -324,20 +334,142 @@ def test_delete_that_turns_a_setting_off_sent(gs: Harness, path: str) -> None:
     sent_with_writes(gs, "DELETE", path)
 
 
-@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH"])
+@pytest.mark.parametrize("method", ["GET", "POST", "PUT", "PATCH", "DELETE"])
 @pytest.mark.parametrize(
     "path",
     [
         "/repos/octo-user/pub/transfer",
         "/repos/acme/orgpub/transfer",
-        "/orgs/acme/transfer",
-        "/repos/octo-user/pub/transfer/x",
         "/repos/octo-user/pub/transfer?x=1",
     ],
 )
-def test_transfer_paths_refused(gs: Harness, method: str, path: str) -> None:
-    """REQ-035: any path with a /transfer segment is refused."""
+def test_transfer_refused(gs: Harness, method: str, path: str) -> None:
+    """REQ-035: any request to a repo's transfer endpoint is refused."""
     refused_with_writes(gs, method, path, {"new_owner": "someone"})
+
+
+NARROW = "the transfer guard still refuses any path with a transfer segment"
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/repos/octo-user/transfer"),
+        ("GET", "/repos/octo-user/pub/environments/transfer/variables"),
+        ("GET", "/repos/octo-user/pub/branches/transfer/protection"),
+        ("DELETE", "/orgs/acme/public_members/transfer"),
+        ("PUT", "/repos/octo-user/pub/environments/transfer"),
+        ("POST", "/repos/octo-user/pub/transfer/x"),
+    ],
+)
+@pytest.mark.xfail(strict=True, reason=NARROW)
+def test_other_paths_named_transfer_sent(gs: Harness, method: str, path: str) -> None:
+    """REQ-035: a path that only has a segment named transfer isn't a transfer."""
+    sent_with_writes(gs, method, path)
+
+
+@pytest.mark.xfail(strict=True, reason=NARROW)
+def test_check_of_things_named_transfer_completes(gs: Harness) -> None:
+    """REQ-001, REQ-015: an environment and a branch named transfer are checked."""
+    envs = {"total_count": 1, "environments": [{"id": 1, "name": "transfer"}]}
+    fake = FakeGitHub(
+        repos={ME: FakeGitHub().repos[ME][:1]},
+        orgs=(),
+        routes={
+            r"^/repos/octo-user/pub/environments$": envs,
+            r"^/repos/octo-user/pub/branches(\?|$)": [
+                {"name": "transfer", "protected": True}
+            ],
+        },
+    )
+    shim = gs.wire(lambda token: fake)
+    r = gs.run([], make_api=gh.make_api)
+    assert "refusing" not in r.text
+    assert "Summary" in r.text
+    assert any("/environments/transfer" in u for u, *_ in shim.requests)
+    _, _, _, details = r.one("octo-user/pub", "environments")
+    assert "transfer" in " ".join(details)
+
+
+@pytest.mark.parametrize(
+    "writes",
+    [
+        False,
+        pytest.param(
+            True,
+            marks=pytest.mark.xfail(
+                strict=True, reason="with writes on, other methods are still sent"
+            ),
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "method",
+    ["delete", "patch", "get", "Delete", "HEAD", "OPTIONS", "TRACE", "CONNECT"],
+)
+def test_only_the_five_methods_sent(gs: Harness, writes: bool, method: str) -> None:
+    """REQ-035: any method but GET, POST, PUT, PATCH and DELETE is refused."""
+    shim = gs.wire(lambda token: FakeGitHub())
+    with pytest.raises(ValueError, match="refusing"):
+        gh.make_api(TOKEN, writes=writes)(method, "/repos/octo-user/pub/topics")
+    assert shim.requests == []
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("DELETE", "/repositories/123", None),
+        ("DELETE", "/repositories/123?x=1", None),
+        ("PATCH", "/repositories/123", {"name": "x"}),
+        ("DELETE", "/organizations/456", None),
+        ("DELETE", "/organizations/acme", None),
+    ],
+)
+@pytest.mark.xfail(
+    strict=True, reason="/repositories and /organizations aliases aren't guarded yet"
+)
+def test_repo_and_org_aliases_guarded(
+    gs: Harness, method: str, path: str, body: object
+) -> None:
+    """REQ-035: deleting or renaming through /repositories or /organizations fails."""
+    refused_with_writes(gs, method, path, body)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/organizations/acme/settings/billing/budgets", {"budget_amount": 0}),
+        ("PATCH", "/organizations/acme/settings/billing/budgets/b-1", {"x": 1}),
+        ("DELETE", "/organizations/acme/settings/billing/budgets/b-1", None),
+    ],
+)
+def test_org_budget_writes_sent(
+    gs: Harness, method: str, path: str, body: object
+) -> None:
+    """REQ-035: writes under /organizations/ORG that delete no org are sent."""
+    sent_with_writes(gs, method, path, body)
+
+
+def test_mutation_with_extra_variables_refused(gs: Harness) -> None:
+    """REQ-035: the tool's mutation with any variable but input is refused."""
+    body = repo_mutation(hasSponsorshipsEnabled=False)
+    body["variables"]["extra"] = 1  # type: ignore[index]
+    refused_with_writes(gs, "POST", "/graphql", body)
+
+
+@pytest.mark.parametrize("writes", [False, True])
+@pytest.mark.parametrize("path", ["/graphql?x=1", "/graphql/", "/GRAPHQL"])
+def test_graphql_documents_only_to_graphql_itself(
+    gs: Harness, writes: bool, path: str
+) -> None:
+    """REQ-010, REQ-035: the tool's documents go only to /graphql exactly."""
+    shim = gs.wire(lambda token: FakeGitHub())
+    api = gh.make_api(TOKEN, writes=writes)
+    query = {"query": repos.REPO_QUERY, "variables": {"owner": "o", "name": "r"}}
+    for body in [query, repo_mutation(hasSponsorshipsEnabled=False)]:
+        with pytest.raises(ValueError, match="refusing"):
+            api("POST", path, body)
+    assert shim.requests == []
 
 
 HOSTILE = (

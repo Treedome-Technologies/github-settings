@@ -269,7 +269,7 @@ def test_policy_option_wins_over_the_current_directory(gs: Harness) -> None:
 
 
 def test_example_round_trips_through_the_test_writer() -> None:
-    """The TOML writer the policy tests use loses nothing."""
+    """REQ-027: the TOML writer the policy-checking tests use loses nothing."""
     assert tomllib.loads(toml(EXAMPLE)) == EXAMPLE
 
 
