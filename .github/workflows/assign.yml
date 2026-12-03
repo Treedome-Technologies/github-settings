@@ -1,0 +1,15 @@
+# Assign: the owner is assigned to every new pull request.
+name: assign
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  assign:
+    permissions:
+      issues: write
+      pull-requests: write
+    uses: Treedome-Technologies/.github/.github/workflows/assign-shared.yml@main
