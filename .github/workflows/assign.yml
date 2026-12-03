@@ -1,4 +1,4 @@
-# Assign: the owner is assigned to every new pull request.
+# Assign: the owner is assigned to every new pull request and asked to review it.
 name: assign
 
 on:
