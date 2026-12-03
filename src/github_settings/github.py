@@ -10,7 +10,6 @@ import http.client
 import json
 import logging
 import os
-import re
 import sys
 import urllib.error
 import urllib.request
@@ -39,19 +38,32 @@ API_VERSION = "2022-11-28"
 FORBIDDEN_KEYS = {"private", "visibility", "archived"}
 
 # GitHub's GraphQL endpoint, used only for settings the REST API can't read or
-# change. A request to it is a POST, so a read-only run allows it only for a
-# query (see query_only).
+# change. A request to it is a POST of one of the tool's own documents below.
 GRAPHQL_PATH = "/graphql"
-# What GraphQL ignores before a document's first token: whitespace, commas, a
-# byte order mark and # comments.
-GRAPHQL_IGNORED = re.compile(r"(?:[\s,\ufeff]|#[^\n\r]*)*")
-# The keyword that starts a named query.
-GRAPHQL_QUERY = re.compile(r"query(?![_0-9A-Za-z])")
-# Operations that change or stream things; a document naming either anywhere,
-# even inside a string or comment, is never sent by a read-only run.
-GRAPHQL_NOT_QUERY = re.compile(
-    r"(?<![_0-9A-Za-z])(?:mutation|subscription)(?![_0-9A-Za-z])"
-)
+# Fixed GraphQL documents for the repo settings the REST API can't read or
+# change; every value goes in the variables, never into the text. Nothing else
+# is ever sent to GraphQL: a check sends only the query, --apply also the
+# mutation, matched exactly.
+REPO_QUERY = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { issueCreationPolicy hasSponsorshipsEnabled }
+}
+"""
+REPO_MUTATION = """
+mutation($input: UpdateRepositoryInput!) {
+  updateRepository(input: $input) { repository { id } }
+}
+"""
+# The only HTTP methods ever sent, spelled exactly.
+METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
+# The only keys REPO_MUTATION's input may hold: the repo's ID and the settings
+# REST can't change (REQ-017).
+MUTATION_INPUT = {
+    "repositoryId",
+    "issueCreationPolicy",
+    "hasSponsorshipsEnabled",
+    "hasDiscussionsEnabled",
+}
 
 log = logging.getLogger(__name__)
 
@@ -292,15 +304,75 @@ class SameHostRedirect(urllib.request.HTTPRedirectHandler):
 urllib.request.install_opener(urllib.request.build_opener(SameHostRedirect))
 
 
-def query_only(method: str, path: str, body: Any) -> bool:
+def segments(path: str) -> list[str]:
     """
-    query_only
+    segments
 
-    Tells whether a request is a GraphQL query, which only reads: a POST to
-    GRAPHQL_PATH whose body holds just "query" and "variables", with a
-    document that starts with a query (named or the "{" shorthand) and never
-    names a mutation or subscription. Anything else, or anything unclear, is
-    not a query.
+    Splits a request path into its non-empty segments, lowercased, without
+    any query string or fragment, so a guard can't be dodged by spelling.
+
+    Args:
+        path (str): The request path.
+
+    Returns:
+        list[str]: The segments, e.g. ["repos", "owner", "repo"].
+    """
+    path = path.split("?", 1)[0].split("#", 1)[0].lower()
+    return [s for s in path.split("/") if s]
+
+
+def is_graphql(path: str) -> bool:
+    """
+    is_graphql
+
+    Tells whether a request path goes to GitHub's GraphQL endpoint, in any
+    spelling: /graphql itself, below it, or with a query string.
+
+    Args:
+        path (str): The request path.
+
+    Returns:
+        bool: True if its first segment is "graphql".
+    """
+    return segments(path)[:1] == ["graphql"]
+
+
+def own_graphql(method: str, path: str, body: Any, writes: bool) -> bool:
+    """
+    own_graphql
+
+    Tells whether a request is one of the tool's own GraphQL documents: a POST
+    to GRAPHQL_PATH whose body holds exactly "query" and "variables", with the
+    query exactly REPO_QUERY, or REPO_MUTATION when writes are allowed.
+
+    Args:
+        method (str): The HTTP method.
+        path (str): The request path.
+        body: The request body.
+        writes (bool): Whether this run may change things.
+
+    Returns:
+        bool: True only for the tool's own query, or its mutation with writes.
+    """
+    allowed = (REPO_QUERY, REPO_MUTATION) if writes else (REPO_QUERY,)
+    return (
+        method == "POST"
+        and path == GRAPHQL_PATH
+        and isinstance(body, dict)
+        and body.keys() == {"query", "variables"}
+        and body["query"] in allowed
+    )
+
+
+def change_refused(method: str, path: str, body: Any) -> str:
+    """
+    change_refused
+
+    Finds why a request would rename, transfer or delete something, or would
+    change more through updateRepository than REQ-017 allows. A repo itself
+    is /repos/OWNER/REPO or /repositories/ID, an org itself /orgs/ORG or
+    /organizations/ID; a transfer is any request to /repos/OWNER/REPO/transfer.
+    A GET changes nothing (make_api refuses one with a body).
 
     Args:
         method (str): The HTTP method.
@@ -308,19 +380,36 @@ def query_only(method: str, path: str, body: Any) -> bool:
         body: The request body.
 
     Returns:
-        bool: True only for a request that can't change anything.
+        str: Why it's refused, or "" when it's allowed.
     """
-    if method != "POST" or path != GRAPHQL_PATH or not isinstance(body, dict):
-        return False
-    document = body.get("query")
-    if body.keys() - {"query", "variables"} or not isinstance(document, str):
-        return False
-    if GRAPHQL_NOT_QUERY.search(document):
-        return False
-    # The pattern matches at the start (possibly nothing), so this strips only
-    # what comes before the first token.
-    start = GRAPHQL_IGNORED.sub("", document, count=1)
-    return start.startswith("{") or GRAPHQL_QUERY.match(start) is not None
+    if method == "GET":
+        return ""
+    parts = segments(path)
+    kind = parts[0] if parts else ""
+    repo = (kind == "repos" and len(parts) == 3) or (
+        kind == "repositories" and len(parts) == 2
+    )
+    org = kind in ("orgs", "organizations") and len(parts) == 2
+    if kind == "repos" and len(parts) == 4 and parts[3] == "transfer":
+        return "a transfer"
+    if method == "DELETE" and (repo or org):
+        return "a delete of a repo or org"
+    if method == "PATCH" and repo and "name" in (body or {}):
+        return "a rename"
+    if (
+        is_graphql(path)
+        and isinstance(body, dict)
+        and body.get("query") == REPO_MUTATION
+    ):
+        variables: Any = body.get("variables")
+        given = variables.get("input") if isinstance(variables, dict) else None
+        if not (
+            isinstance(given, dict)
+            and variables.keys() == {"input"}
+            and given.keys() <= MUTATION_INPUT
+        ):
+            return "updateRepository takes only the repo's ID and REQ-017's settings"
+    return ""
 
 
 def forbidden_keys(path: str, body: Any) -> set[str]:
@@ -353,10 +442,13 @@ def make_api(token: str, writes: bool = False) -> Api:
     make_api
 
     Builds a function that calls the GitHub API with the given token. It
-    refuses any request body that would touch visibility and, unless writes
-    is True, any request other than GET or a GraphQL query, so a check can't
-    change anything. Every GET answer's fields are checked against the API
-    snapshot.
+    refuses: any method but GET, POST, PUT, PATCH and DELETE; a GET with a
+    body (a GET to GraphQL fails the next rule); any GraphQL request but the
+    tool's own query (or, when writes is True, its mutation); unless writes
+    is True, any other request but a GET, so a check can't change anything;
+    any request body that would touch visibility; and any rename, transfer or
+    delete of a repo or org (change_refused). Every GET answer's fields are
+    checked against the API snapshot.
 
     Args:
         token (str): GitHub token with admin rights on the target repo.
@@ -367,10 +459,19 @@ def make_api(token: str, writes: bool = False) -> Api:
     """
 
     def api(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
-        if method != "GET" and not writes and not query_only(method, path, body):
+        if method not in METHODS:
+            raise ValueError(f"refusing {method!r} {path}: not a method this tool uses")
+        if method == "GET" and body is not None:
+            raise ValueError(f"refusing GET {path}: a GET has no body")
+        if is_graphql(path):
+            if not own_graphql(method, path, body, writes):
+                raise ValueError(f"refusing {method} {path}: not the tool's GraphQL")
+        elif method != "GET" and not writes:
             raise ValueError(f"refusing {method} {path}: this run only reads")
         if refused := forbidden_keys(path, body):
             raise ValueError(f"refusing to send {sorted(refused)}")
+        if why := change_refused(method, path, body):
+            raise ValueError(f"refusing {method} {path}: {why}")
         # A path not starting with "/" could turn API into another host
         # ("https://api.github.com@evil.example"), which would get the token.
         if not path.startswith("/"):

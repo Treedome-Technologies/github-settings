@@ -28,7 +28,7 @@ def write(tmp_path: Path, text: str) -> Path:
 
 
 def test_example_and_owner_policies_are_valid() -> None:
-    """REQ-027: the example passes its own check, and so does the owner's file."""
+    """REQ-028: the example passes its own check, and so does the owner's file."""
     assert policy.validate(EXAMPLE, EXAMPLE) == []
     cli.load_policy(str(policy.EXAMPLE_PATH))
     if (ROOT / "policy.toml").exists():  # the owner's own, where there is one
@@ -36,7 +36,7 @@ def test_example_and_owner_policies_are_valid() -> None:
 
 
 def test_example_is_generic() -> None:
-    """REQ-028: empty allowlists and overrides, nothing skipped, no CI apply."""
+    """REQ-029: empty allowlists and overrides, nothing skipped, no CI apply."""
     assert EXAMPLE["allow_ci_apply"] is False
     assert EXAMPLE["skip_forks"] is EXAMPLE["skip_archived"] is False
     assert EXAMPLE["repos"] == {}
@@ -47,7 +47,7 @@ def test_example_is_generic() -> None:
 
 
 def test_every_offending_key_is_named() -> None:
-    """REQ-026: missing, unknown and mistyped keys are all named at once."""
+    """REQ-027: missing, unknown and mistyped keys are all named at once."""
     data: dict[str, Any] = tomllib.loads(TEST_POLICY)
     del data["skip_forks"]
     data["extra"] = 1
@@ -82,7 +82,7 @@ def test_every_offending_key_is_named() -> None:
 
 
 def test_layer_tables_must_be_tables() -> None:
-    """REQ-026: repo_for and repos must be tables."""
+    """REQ-027: repo_for and repos must be tables."""
     data: dict[str, Any] = dict(tomllib.loads(TEST_POLICY), repo_for=[], repos="x")
     assert policy.validate(data, EXAMPLE) == [
         "repo_for: want table, have array",
@@ -103,7 +103,7 @@ def test_layer_tables_must_be_tables() -> None:
 def test_unreadable_or_invalid_policy_refused(
     tmp_path: Path, text: str | bytes | None, message: str
 ) -> None:
-    """REQ-026: a missing, malformed or incomplete policy refuses to start."""
+    """REQ-027: a missing, malformed or incomplete policy refuses to start."""
     path = tmp_path / "policy.toml"
     if isinstance(text, bytes):
         path.write_bytes(text)
@@ -114,7 +114,7 @@ def test_unreadable_or_invalid_policy_refused(
 
 
 def test_unknown_skip_check_refused(tmp_path: Path) -> None:
-    """REQ-026: skip_checks may only name a repo check's label."""
+    """REQ-027: skip_checks may only name a repo check's label."""
     text = TEST_POLICY + '\n[repos."o/r"]\nskip_checks = ["no such check"]\n'
     with pytest.raises(SystemExit, match="no check is labeled 'no such check'"):
         cli.load_policy(str(write(tmp_path, text)))
@@ -179,7 +179,7 @@ def ci_apply_policy(gs: Harness) -> None:
 
 
 def test_ci_apply_warns_first_then_writes(gs: Harness) -> None:
-    """REQ-018, REQ-019: allowed by the policy, --ci --apply warns, then applies."""
+    """REQ-019, REQ-020: allowed by the policy, --ci --apply warns, then applies."""
     ci_apply_policy(gs)
     make = gs.ci()
     r = gs.run(["--ci", "--apply"], make_api=make)
@@ -224,7 +224,7 @@ def test_archived_and_forked_repos_are_covered_like_others(gs: Harness) -> None:
 
 
 def test_checklist_keys_match_the_code() -> None:
-    """REQ-027: the example's by-hand and preference keys are exactly the code's."""
+    """REQ-028: the example's by-hand and preference keys are exactly the code's."""
     pairs = [
         ("account", account.PERSONAL_CHECKLIST, account.PERSONAL_PREFERENCES),
         ("org", orgs.ORG_CHECKLIST, orgs.ORG_PREFERENCES),
@@ -342,7 +342,7 @@ def test_bypass_actors_and_baseline_values_come_from_the_policy(gs: Harness) -> 
 
 
 def test_bad_bypass_actor_refused(tmp_path: Path) -> None:
-    """REQ-026: a bypass actor must be ACTOR_TYPE:ACTOR_ID:BYPASS_MODE."""
+    """REQ-027: a bypass actor must be ACTOR_TYPE:ACTOR_ID:BYPASS_MODE."""
     text = TEST_POLICY.replace(
         "ruleset_bypass_actors = []", 'ruleset_bypass_actors = ["admin"]'
     )

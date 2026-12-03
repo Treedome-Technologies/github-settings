@@ -487,7 +487,8 @@ def check_api() -> int:
     check_api
 
     Compares GitHub's published REST API description with the committed API
-    snapshot, and logs every endpoint and field added or gone as a failed line.
+    snapshot, and logs every endpoint, answer field and request-body field
+    added or gone as a failed line.
 
     Returns:
         int: 0 if they agree, 1 otherwise.

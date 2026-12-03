@@ -2,8 +2,9 @@
 apicheck
 
 Watches GitHub's REST API for changes: builds the API snapshot (the answer
-fields of every GET the tool reads, and the endpoints that change watched
-settings) from GitHub's published OpenAPI description, compares a fresh one
+fields of every GET the tool reads, the endpoints that change watched
+settings, and the request-body fields of their PUTs and PATCHes) from
+GitHub's published OpenAPI description, compares a fresh one
 with the committed snapshot, and flags fields in live answers that the
 snapshot doesn't know.
 """
@@ -32,11 +33,13 @@ SNAPSHOT_PATH = Path(__file__).parent / "api_snapshot.json"
 
 # Methods whose endpoints change things, watched for new ones.
 WRITE_METHODS = ("put", "patch", "delete")
+# Methods whose watched endpoints' request-body fields the snapshot keeps.
+BODY_METHODS = ("put", "patch")
 
 # The report kind of the API sections' headings.
 API_KIND = "API snapshot"
 
-# GitHub's REST API, watched for changes (REQ-023 to REQ-025). API_READS: the
+# GitHub's REST API, watched for changes (REQ-024 to REQ-026). API_READS: the
 # GETs this tool reads that return settings, as GitHub's path templates; the
 # API snapshot keeps each one's answer fields. Left out: reads that list
 # people, keys, repos, packages, apps, runs or files (their fields aren't
@@ -245,6 +248,28 @@ def properties(
     return found
 
 
+def json_schema(spec: dict[str, Any], node: Any) -> Any:
+    """
+    json_schema
+
+    Finds the JSON schema of an answer or a request body: through $ref, its
+    application/json content, or else its first content.
+
+    Args:
+        spec (dict): The OpenAPI description.
+        node: A response or request body, possibly a $ref.
+
+    Returns:
+        The schema, or None if there's none.
+    """
+    node = resolve(spec, node)
+    content = node.get("content") if isinstance(node, dict) else None
+    media: Any = None
+    if isinstance(content, dict):
+        media = content.get("application/json") or next(iter(content.values()), None)
+    return media.get("schema") if isinstance(media, dict) else None
+
+
 def answer_fields(spec: dict[str, Any], template: str) -> list[str]:
     """
     answer_fields
@@ -265,17 +290,39 @@ def answer_fields(spec: dict[str, Any], template: str) -> list[str]:
     get = (spec.get("paths") or {}).get(template, {}).get("get")
     if not isinstance(get, dict):
         raise ValueError(f"no GET {template} in GitHub's description")
-    answer = resolve(spec, (get.get("responses") or {}).get("200"))
-    content = answer.get("content") if isinstance(answer, dict) else None
-    media: Any = None
-    if isinstance(content, dict):
-        media = content.get("application/json") or next(iter(content.values()), None)
-    props = properties(spec, media.get("schema") if isinstance(media, dict) else None)
+    props = properties(spec, json_schema(spec, (get.get("responses") or {}).get("200")))
     names = set(props)
     for nested in API_NESTED_FIELDS:
         if nested in props:
             names |= {f"{nested}.{k}" for k in properties(spec, props[nested])}
     return sorted(names)
+
+
+def watched_operations(spec: dict[str, Any]) -> dict[str, Any]:
+    """
+    watched_operations
+
+    Finds the description's operations that change things under
+    WATCHED_PREFIXES, in WATCHED_CATEGORIES.
+
+    Args:
+        spec (dict): The OpenAPI description.
+
+    Returns:
+        dict[str, Any]: "METHOD /path" -> its operation.
+    """
+    found: dict[str, Any] = {}
+    for path, ops in (spec.get("paths") or {}).items():
+        if not isinstance(ops, dict) or not any(
+            path == p or path.startswith(p + "/") for p in WATCHED_PREFIXES
+        ):
+            continue
+        for method in WRITE_METHODS:
+            op = ops.get(method)
+            meta = op.get("x-github") if isinstance(op, dict) else None
+            if isinstance(meta, dict) and meta.get("category") in (WATCHED_CATEGORIES):
+                found[f"{method.upper()} {path}"] = op
+    return found
 
 
 def watched_endpoints(spec: dict[str, Any]) -> list[str]:
@@ -291,18 +338,32 @@ def watched_endpoints(spec: dict[str, Any]) -> list[str]:
     Returns:
         list[str]: Sorted "METHOD /path" lines.
     """
-    found = []
-    for path, ops in (spec.get("paths") or {}).items():
-        if not isinstance(ops, dict) or not any(
-            path == p or path.startswith(p + "/") for p in WATCHED_PREFIXES
-        ):
-            continue
-        for method in WRITE_METHODS:
-            op = ops.get(method)
-            meta = op.get("x-github") if isinstance(op, dict) else None
-            if isinstance(meta, dict) and meta.get("category") in (WATCHED_CATEGORIES):
-                found.append(f"{method.upper()} {path}")
-    return sorted(found)
+    return sorted(watched_operations(spec))
+
+
+def request_bodies(spec: dict[str, Any]) -> dict[str, list[str]]:
+    """
+    request_bodies
+
+    Lists the top-level request-body fields of every watched PUT and PATCH
+    endpoint: through $ref, merged over allOf, anyOf and oneOf.
+
+    Args:
+        spec (dict): The OpenAPI description.
+
+    Returns:
+        dict[str, list[str]]: "METHOD /path" -> its sorted body fields ([] for
+        no body).
+
+    Raises:
+        ValueError: If a body schema has a bad $ref, nests too deep or is too
+            large.
+    """
+    return {
+        endpoint: sorted(properties(spec, json_schema(spec, op.get("requestBody"))))
+        for endpoint, op in sorted(watched_operations(spec).items())
+        if endpoint.split(" ", 1)[0].lower() in BODY_METHODS
+    }
 
 
 def build_snapshot(spec: dict[str, Any]) -> dict[str, Any]:
@@ -315,8 +376,8 @@ def build_snapshot(spec: dict[str, Any]) -> dict[str, Any]:
         spec (dict): The OpenAPI description.
 
     Returns:
-        dict: {"fields": {template: [field, ...]}, "endpoints": ["METHOD /path", ...]},
-        each sorted.
+        dict: {"fields": {template: [field, ...]}, "endpoints": ["METHOD /path",
+        ...], "bodies": {"METHOD /path": [field, ...]}}, each sorted.
 
     Raises:
         ValueError: If a template in API_READS isn't in the description.
@@ -324,6 +385,7 @@ def build_snapshot(spec: dict[str, Any]) -> dict[str, Any]:
     return {
         "fields": {t: answer_fields(spec, t) for t in sorted(API_READS)},
         "endpoints": watched_endpoints(spec),
+        "bodies": request_bodies(spec),
     }
 
 
@@ -372,15 +434,16 @@ def compare(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     """
     compare
 
-    Lists every difference between two snapshots: endpoints and fields added
-    or gone.
+    Lists every difference between two snapshots: endpoints, answer fields
+    and request-body fields added or gone.
 
     Args:
         old (dict): The committed snapshot.
         new (dict): A fresh one from GitHub's description.
 
     Returns:
-        list[str]: One line per difference, endpoints first, sorted.
+        list[str]: One line per difference, sorted: endpoints, then answer
+        fields, then body fields.
     """
     old_eps, new_eps = set(old.get("endpoints", [])), set(new.get("endpoints", []))
     lines = [f"new endpoint from GitHub: {e}" for e in sorted(new_eps - old_eps)]
@@ -393,6 +456,15 @@ def compare(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
         ]
         lines += [
             f"field gone from GitHub: {f} in {template}" for f in sorted(was - now)
+        ]
+    old_bodies, new_bodies = old.get("bodies", {}), new.get("bodies", {})
+    for endpoint in sorted(set(old_bodies) | set(new_bodies)):
+        was, now = set(old_bodies.get(endpoint, [])), set(new_bodies.get(endpoint, []))
+        lines += [
+            f"new body field from GitHub: {f} in {endpoint}" for f in sorted(now - was)
+        ]
+        lines += [
+            f"body field gone from GitHub: {f} in {endpoint}" for f in sorted(was - now)
         ]
     return lines
 
