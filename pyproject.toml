@@ -1,0 +1,33 @@
+[project]
+name = "github-settings"
+version = "0.1.0"
+description = "Applies and checks GitHub security settings across an account, its orgs and repos."
+requires-python = ">=3.14"
+
+[tool.ruff]
+target-version = "py314"
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, isort, bugbear, pyupgrade, bandit security rules,
+# comprehensions, simplify, ruff-specific.
+select = ["E", "W", "F", "I", "B", "UP", "S", "C4", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# pytest uses plain assert.
+"tests/**" = ["S101"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+mypy_path = "src:tests"
+
+[tool.pytest.ini_options]
+# tests/ too: test_app reuses test_flows' fake GitHub.
+pythonpath = ["src", "tests"]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = ["integration: uses real external dependencies (files, processes, services)"]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true

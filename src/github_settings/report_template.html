@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub settings report</title>
+<style>
+:root { --bg:#fff; --fg:#1f2328; --muted:#59636e; --line:#d1d9e0; --card:#f6f8fa;
+        --pass:#1a7f37; --fail:#cf222e; --todo:#9a6700; --skip:#59636e; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#0d1117; --fg:#e6edf3; --muted:#9198a1; --line:#3d444d; --card:#151b23;
+          --pass:#3fb950; --fail:#f85149; --todo:#d29922; --skip:#9198a1; } }
+body { background:var(--bg); color:var(--fg); margin:0 auto; padding:16px; max-width:1100px;
+       font:14px/1.5 system-ui, sans-serif; }
+h1 { font-size:20px; margin:0 0 4px; }
+.bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0;
+       position:sticky; top:0; background:var(--bg); padding:8px 0; border-bottom:1px solid var(--line); }
+.bar label, .bar button, .bar select { font:inherit; color:inherit; background:var(--card);
+       border:1px solid var(--line); border-radius:6px; padding:3px 8px; cursor:pointer; }
+details { border:1px solid var(--line); border-radius:6px; margin:6px 0; background:var(--card); }
+details details { background:var(--bg); }
+summary { cursor:pointer; padding:6px 10px; font-weight:600; }
+.body { padding:0 10px 8px 22px; }
+.kind { color:var(--muted); font-weight:400; }
+.count { font-weight:400; font-size:12px; margin-left:6px; padding:0 6px; border-radius:9px; }
+.c-pass { color:var(--pass); } .c-fail { color:var(--fail); } .c-todo { color:var(--todo); } .c-skip { color:var(--skip); }
+h3 { font-size:13px; margin:10px 0 2px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+.item { padding:2px 0; } .mark { font-family:ui-monospace, monospace; margin-right:6px; }
+.detail { font-family:ui-monospace, monospace; font-size:12px; color:var(--muted); margin-left:30px;
+          overflow-wrap:anywhere; }
+.empty { color:var(--muted); padding:8px 0; }
+</style></head><body>
+<h1>GitHub settings report: @TITLE@</h1>
+<div id="totals"></div>
+<div class="bar">
+  <label><input type="checkbox" data-state="fail" checked> Failed</label>
+  <label><input type="checkbox" data-state="todo" checked> By hand</label>
+  <label><input type="checkbox" data-state="pass" checked> Passed</label>
+  <label><input type="checkbox" data-state="skip" checked> Skipped</label>
+  <select id="group"><option value="section">Group by section</option>
+    <option value="state">Group by result</option></select>
+  <button id="open">Expand all</button><button id="close">Collapse all</button>
+</div>
+<div id="tree"></div>
+<script>
+const DATA = @DATA@;
+const MARK = {pass:"[✔]", fail:"[✘]", todo:"[ ]", skip:"[-]"};
+const STATE_NAME = {fail:"Failed", todo:"Check by hand", pass:"Passed", skip:"Skipped"};
+const GROUPS = {public:"Public repos", private:"Private repos", fork:"Forks"};
+function el(tag, cls, text) { const e = document.createElement(tag);
+  if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function active() { return new Set([...document.querySelectorAll(".bar input")]
+  .filter(b => b.checked).map(b => b.dataset.state)); }
+function counts(items) { const c = {fail:0, todo:0, pass:0, skip:0};
+  items.forEach(i => c[i.state]++); return c; }
+let SHOWN = new Set();
+function own(n) { return n.items.filter(i => SHOWN.has(i.state)); }
+function allItems(n) { return own(n).concat(...(n.repos || []).map(allItems)); }
+function badges(sum, items) { const c = counts(items);
+  ["fail","todo","pass","skip"].forEach(s => { if (c[s]) sum.append(el("span", "count c-" + s, MARK[s] + " " + c[s])); }); }
+function itemsBlock(items, by) {
+  const box = el("div"); const keys = by === "state" ? ["fail","todo","pass","skip"] : [];
+  if (by === "section") items.forEach(i => { if (!keys.includes(i.section)) keys.push(i.section); });
+  keys.forEach(k => { const group = items.filter(i => (by === "state" ? i.state : i.section) === k);
+    if (!group.length) return;
+    box.append(el("h3", "", by === "state" ? STATE_NAME[k] : (k || "General")));
+    group.forEach(i => { const row = el("div", "item s-" + i.state);
+      row.append(el("span", "mark c-" + i.state, MARK[i.state]), document.createTextNode(i.text));
+      i.details.forEach(d => row.append(el("div", "detail", d))); box.append(row); }); });
+  return box; }
+function node(n, by, open) { if (!allItems(n).length) return null;
+  const d = el("details"); d.open = open;
+  const sum = el("summary", "", n.name + " "); sum.append(el("span", "kind", "(" + n.kind + ")"));
+  badges(sum, allItems(n)); d.append(sum); const body = el("div", "body"); d.append(body);
+  body.append(itemsBlock(own(n), by));
+  ["public","private","fork"].forEach(k => { const repos = (n.repos || [])
+      .filter(r => r.kind === k && allItems(r).length);
+    if (!repos.length) return; const g = el("details"); g.open = false;
+    const gs = el("summary", "", GROUPS[k] + " "); gs.append(el("span", "kind", "(" + repos.length + ")"));
+    badges(gs, repos.flatMap(allItems)); g.append(gs); const gb = el("div", "body");
+    repos.forEach(r => gb.append(node(r, by, false))); g.append(gb); body.append(g); });
+  return d; }
+function render() { const by = document.getElementById("group").value; SHOWN = active();
+  const tree = document.getElementById("tree"); tree.replaceChildren();
+  DATA.forEach(n => { const d = node(n, by, true); if (d) tree.append(d); });
+  if (!tree.children.length) tree.append(el("div", "empty", "Nothing matches the filter."));
+  SHOWN = new Set(["fail", "todo", "pass", "skip"]);  // the totals always count everything
+  const t = document.getElementById("totals"); t.replaceChildren(); badges(t, DATA.flatMap(allItems)); }
+document.querySelectorAll(".bar input").forEach(box => box.addEventListener("change", render));
+document.getElementById("group").addEventListener("change", render);
+document.getElementById("open").onclick = () => document.querySelectorAll("details").forEach(d => d.open = true);
+document.getElementById("close").onclick = () => document.querySelectorAll("details").forEach(d => d.open = false);
+render();
+</script></body></html>

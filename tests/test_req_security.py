@@ -1,0 +1,244 @@
+"""Requirement tests REQ-029..REQ-036: tokens, the visibility guard, escaping."""
+
+import contextlib
+import io
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import REAL_GET_TOKEN, TOKEN, FakeResponse, Harness, Sent
+from fakegh import ME, ORG, FakeGitHub
+
+import github_settings.cli as cli
+import github_settings.github as gh
+
+TEMPLATE = Path(__file__).parent.parent / "src/github_settings/report_template.html"
+
+
+@pytest.mark.parametrize(
+    "path", ["@evil.example/x", "evil.example/x", "https://evil.example/x", ""]
+)
+def test_path_that_could_change_host_refused(gs: Harness, path: str) -> None:
+    """REQ-029: a path not starting with / is refused before anything is sent."""
+    shim = gs.wire(lambda token: FakeGitHub())
+    with pytest.raises(ValueError, match="refusing"):
+        gh.make_api(TOKEN)("GET", path)
+    assert shim.requests == []
+
+
+def test_full_run_only_talks_to_api(gs: Harness) -> None:
+    """REQ-029: every request of an --apply run goes to https://api.github.com/."""
+    fake = FakeGitHub()
+    shim = gs.wire(lambda token: fake)
+    gs.run(["--apply"], make_api=gh.make_api)
+    assert shim.requests
+    assert all(r[0].startswith("https://api.github.com/") for r in shim.requests)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://evil.example/steal",
+        "http://api.github.com/user",
+        "https://api.github.com.evil.example/x",
+        "https://api.github.com:8443/x",
+    ],
+)
+def test_token_not_sent_after_redirect_off_api(gs: Harness, target: str) -> None:
+    """REQ-029: no token is sent after a redirect away from https://api.github.com."""
+
+    def respond(sent: list[Sent]) -> FakeResponse:
+        if len(sent) == 1:
+            return FakeResponse(302, {"Location": target})
+        return FakeResponse(200, {})
+
+    sent = gs.http(respond)
+    with contextlib.suppress(Exception):  # refusing the redirect is fine too
+        gh.make_api(TOKEN)("GET", "/user")
+    assert sent[0][0] == "api.github.com"
+    assert [s[:2] for s in sent[1:] if TOKEN in " ".join(s[2].values())] == []
+
+
+def test_token_only_from_hidden_prompt(gs: Harness) -> None:
+    """REQ-030: outside --ci the token comes from getpass, never the environment."""
+    gs.mp.setenv("GITHUB_TOKEN", "env-github-token")
+    gs.mp.setenv("GH_TOKEN", "env-gh-token")
+    gs.mp.setenv("GITHUB_SETTINGS_TOKENS", "octo-user env-app-token")
+    gs.mp.setattr(cli, "get_token", REAL_GET_TOKEN)
+    prompts = gs.typed("typed-token")
+    used: list[str] = []
+
+    def make(token: str, writes: bool = False) -> FakeGitHub:
+        used.append(token)
+        return FakeGitHub()
+
+    gs.mp.setattr(cli, "make_api", make)
+    cli.main(["--apply", "octo-user/pub"])
+    assert len(prompts) == 1
+    assert set(used) == {"typed-token"}
+
+
+@pytest.mark.parametrize("argv", [[], ["--apply"], ["--apply", "octo-user/pub"]])
+@pytest.mark.parametrize("closed", [False, True])
+def test_no_terminal_refused(gs: Harness, argv: list[str], closed: bool) -> None:
+    """REQ-031: outside --ci, if stdin isn't a terminal, it stops before any prompt."""
+    stdin = io.StringIO()
+    if closed:
+        stdin.close()
+    gs.mp.setattr(sys, "stdin", stdin)
+    gs.mp.setattr(cli, "get_token", REAL_GET_TOKEN)
+    prompts = gs.typed()
+    used: list[str] = []
+    gs.mp.setattr(cli, "make_api", lambda token: used.append(token))
+    with pytest.raises(SystemExit) as e:
+        cli.main(argv)
+    assert e.value.code not in (0, None)
+    assert prompts == []
+    assert used == []
+
+
+MODES = [[], ["--apply"], ["--apply", "octo-user/pub"], ["--ci"]]
+
+
+def token_run(
+    gs: Harness, argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> tuple[str, list[Path]]:
+    """A run through the real prompt and make_api, with failures; output and files."""
+    fail: list[tuple[str | None, str]] = [(None, r"/hooks"), ("PUT", r"/vulnerability")]
+    if "--ci" in argv:
+        gs.ci(f"octo-user {TOKEN}a\nacme {TOKEN}b")
+        fakes = {
+            t: FakeGitHub(installation=owner, fail=fail)
+            for t, owner in ((f"{TOKEN}a", ME), (f"{TOKEN}b", ORG))
+        }
+        gs.wire(lambda token: fakes[token])
+    else:
+        gs.mp.setattr(cli, "get_token", REAL_GET_TOKEN)
+        gs.typed()
+        fake = FakeGitHub(fail=fail)
+        gs.wire(lambda token: fake)
+    files = gs.written_files()
+    r = gs.run(argv, make_api=gh.make_api)
+    out = capsys.readouterr()
+    return r.text + out.out + out.err, files
+
+
+@pytest.mark.parametrize("argv", MODES)
+def test_token_never_logged(
+    gs: Harness, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    """REQ-032: no token appears in any log or output, even on failed calls."""
+    text, _ = token_run(gs, argv, capsys)
+    assert "Summary" in text
+    assert TOKEN not in text
+
+
+@pytest.mark.parametrize("argv", MODES)
+def test_token_never_written_to_disk(
+    gs: Harness, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    """REQ-033: no file the run opens for writing (report, summary...) has a token."""
+    _, files = token_run(gs, argv, capsys)
+    assert gs.report.resolve() in files
+    assert [
+        p for p in set(files) if p.exists() and TOKEN.encode() in p.read_bytes()
+    ] == []
+
+
+@pytest.mark.parametrize("method", ["PUT", "PATCH", "POST"])
+@pytest.mark.parametrize("key", ["private", "visibility", "archived"])
+def test_visibility_keys_refused(gs: Harness, method: str, key: str) -> None:
+    """REQ-034: even with writes on, a body with such a top-level key is refused."""
+    shim = gs.wire(lambda token: FakeGitHub())
+    api = gh.make_api(TOKEN, writes=True)
+    with pytest.raises(ValueError, match=rf"refusing to send .*\b{key}\b"):
+        api(method, "/repos/octo-user/pub", {"name": "x", key: False})
+    assert shim.requests == []
+    api(method, "/repos/octo-user/pub", {"name": "x", "nested": {key: False}})
+    assert len(shim.requests) == 1
+
+
+def test_apply_bodies_pass_the_guard(gs: Harness) -> None:
+    """REQ-034: the tool's own --apply writes are all sent, none with such a key."""
+    fake = FakeGitHub()
+    shim = gs.wire(lambda token: fake)
+    r = gs.run(["--apply"], make_api=gh.make_api)
+    assert "refusing" not in r.text
+    bodies = [json.loads(d) for _, m, _, d in shim.requests if d]
+    assert bodies
+    assert not [b for b in bodies if isinstance(b, dict) and set(b) & gh.FORBIDDEN_KEYS]
+
+
+HOSTILE = (
+    "<img src=x onerror=alert(1)> [x](http://e.example) ![i](http://e.example/i) "
+    "**b** `c` | d _u_ ~~s~~ https://evil.example www.evil.example a@evil.example"
+    "\n# h\r## r"
+)
+
+
+def hostile_summary(gs: Harness) -> str:
+    """A --ci run with HOSTILE as a deploy key title; returns the run summary."""
+    keys = [{"id": 1, "title": HOSTILE, "key": "k"}]
+    make = gs.ci("octo-user tok-a")
+    make("tok-a").routes = {r"^/repos/octo-user/pub/keys": keys}
+    r = gs.run(["--ci"], make_api=make)
+    assert r.one("octo-user/pub", "deploy keys: only allowed_deploy_keys")[1] == "✘"
+    return gs.summary.read_text(encoding="utf-8")
+
+
+def test_summary_shows_github_text_only_in_code_spans(gs: Harness) -> None:
+    """REQ-036: GitHub text lands only inside code spans, which render nothing.
+
+    Outside code spans no piece of it is left, and no backtick or newline in it
+    can end its span early.
+    """
+    text = hostile_summary(gs)
+    assert "\r" not in text
+    spans = re.findall(r"`[^`\n]*`", text)
+    assert any("onerror=alert(1)" in s and "## r" in s for s in spans)
+    outside = re.sub(r"`[^`\n]*`", "", text)
+    pieces = ("onerror", "evil", "e.example", "**b**", "_u_", "~~s~~", "# h", "## r")
+    for piece in pieces:
+        assert piece not in outside, piece
+
+
+@pytest.mark.parametrize(
+    "payload", ["</script><img src=x onerror=alert(2)>", "<!--<script>alert(2)//"]
+)
+def test_report_shows_github_text_plainly(gs: Harness, payload: str) -> None:
+    """REQ-036: GitHub text in the report can't end or re-open its script element."""
+    keys = [{"id": 1, "title": payload, "key": "k"}]
+    gs.run([], FakeGitHub(repos={ME: []}, orgs=(), routes={r"^/user/keys": keys}))
+    html = gs.report.read_text(encoding="utf-8")
+    data = html[html.index("const DATA") :]
+    data = data[: data.index("\n")]
+    assert "alert(2)" in data
+    assert not re.search(r"</|<!--|<script", data, re.I)
+
+
+def test_report_template_sets_text_not_html() -> None:
+    """REQ-036: the report page sets text only as text, never parses it as HTML."""
+    page = TEMPLATE.read_text(encoding="utf-8")
+    script = page[page.index("<script>") :]
+    assert "textContent" in script or "createTextNode" in script
+    sinks = [
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "createContextualFragment",
+        "setHTMLUnsafe",
+        "parseFromString",
+        "srcdoc",
+        "document.write",
+        "eval(",
+        "Function(",
+        ".href",
+        ".src",
+        "setAttribute",
+        "location",
+    ]
+    for sink in sinks:
+        assert sink not in script, sink
+    assert not re.search(r"setTimeout\(\s*[\"'`]|setInterval\(\s*[\"'`]", script)

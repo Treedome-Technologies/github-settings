@@ -1,0 +1,656 @@
+"""Requirement tests REQ-005, REQ-007..REQ-009, REQ-011 and REQ-026..REQ-028.
+
+The policy file: strict checking, the example, and how its values, layers,
+skips and switches take effect.
+"""
+
+import copy
+import json
+import re
+import tomllib
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import REAL_GET_TOKEN, Harness
+from fakegh import ME, ORG, FakeGitHub, Run, default_repos, repo
+from wanted import TEST_POLICY
+
+import github_settings.cli as cli
+
+ROOT = Path(__file__).parent.parent
+EXAMPLE_PATH = ROOT / "policy.example.toml"
+EXAMPLE: dict[str, Any] = tomllib.loads(EXAMPLE_PATH.read_text(encoding="utf-8"))
+LAYERS = ("repo_for", "repos")  # optional layer tables, not keys of their own
+MODES = [[], ["--apply"], ["--apply", "octo-user/pub"], ["--ci"]]
+RETENTION = "/actions/permissions/artifact-and-log-retention"
+
+
+def toml_value(value: Any) -> str:
+    """One value as inline TOML (strings in JSON form are TOML basic strings)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float | str):
+        return json.dumps(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(toml_value(v) for v in value) + "]"
+    pairs = (f"{json.dumps(k)} = {toml_value(v)}" for k, v in value.items())
+    return "{" + ", ".join(pairs) + "}"
+
+
+def toml(data: dict[str, Any]) -> str:
+    """A policy as TOML text: one top-level key per line."""
+    return "".join(f"{json.dumps(k)} = {toml_value(v)}\n" for k, v in data.items())
+
+
+def policy_data() -> dict[str, Any]:
+    """The test policy as data."""
+    return tomllib.loads(TEST_POLICY)
+
+
+def use(gs: Harness, data: dict[str, Any] | str) -> None:
+    """Makes data the run's policy (./policy.toml)."""
+    text = data if isinstance(data, str) else toml(data)
+    (gs.tmp / "policy.toml").write_text(text, encoding="utf-8")
+
+
+def leaves(
+    data: dict[str, Any], path: tuple[str, ...] = ()
+) -> Iterator[tuple[str, ...]]:
+    """The path of every value that isn't a non-empty table."""
+    for key, value in data.items():
+        if isinstance(value, dict) and value:
+            yield from leaves(value, (*path, key))
+        else:
+            yield (*path, key)
+
+
+def key_pattern(path: tuple[str, ...]) -> re.Pattern[str]:
+    """A dotted key, each part bare or quoted, as a whole name."""
+    parts = [rf'"?{re.escape(p)}"?' for p in path]
+    return re.compile(r"(?<![\w.\"])" + r"\.".join(parts) + r"(?![\w\"])")
+
+
+def names(rx: re.Pattern[str], text: str) -> bool:
+    """Whether a line of text names the key."""
+    return any(rx.search(line) for line in text.splitlines())
+
+
+def refused(
+    gs: Harness, argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> tuple[str, list[str], list[str]]:
+    """Runs argv expecting a refusal; its text, the tokens used and prompts shown."""
+    used: list[str] = []
+    prompts: list[str] = []
+    if "--ci" in argv:
+        make = gs.ci()
+
+        def tracked(token: str, writes: bool = False) -> Any:
+            used.append(token)
+            return make(token)
+
+        gs.mp.setattr(cli, "make_api", tracked)
+    else:
+        gs.mp.setattr(cli, "get_token", REAL_GET_TOKEN)
+        prompts = gs.typed()
+        gs.mp.setattr(cli, "make_api", lambda token, writes=False: used.append(token))
+    with pytest.raises(SystemExit) as e:
+        cli.main(argv)
+    assert e.value.code not in (0, None)
+    out = capsys.readouterr()
+    logs = "\n".join(r.getMessage() for r in gs.caplog.records)
+    return "\n".join([str(e.value.code), out.out, out.err, logs]), used, prompts
+
+
+# REQ-026 ---------------------------------------------------------------------
+
+
+def many_offences() -> tuple[dict[str, Any], list[tuple[str, ...]]]:
+    """A policy with one of each kind of offence, and the keys it must name."""
+    data = policy_data()
+    del data["skip_archived"]
+    del data["org"]["settings"]["has_organization_projects"]
+    data["zz_unknown"] = 1
+    data["repo"]["settings"]["zz_unknown_setting"] = True
+    data["account"]["by_hand"]["Nowhere → zz_page"] = "on"
+    data["allow_ci_apply"] = "no"
+    data["repo"]["retention_days"] = "90"
+    data["org"]["allowed_members"] = [1]
+    data["account"]["profile_filled"] = "name"
+    data["repo"]["settings"]["has_wiki"] = 0
+    data["repo_for"]["public"]["zz_unknown_layer_key"] = 1
+    data["repos"] = {f"{ME}/pub": {"zz_unknown_override": 1, "retention_days": "x"}}
+    named = [
+        ("skip_archived",),
+        ("org", "settings", "has_organization_projects"),
+        ("zz_unknown",),
+        ("repo", "settings", "zz_unknown_setting"),
+        ("account", "by_hand", "Nowhere → zz_page"),
+        ("allow_ci_apply",),
+        ("repo", "retention_days"),
+        ("org", "allowed_members"),
+        ("account", "profile_filled"),
+        ("repo", "settings", "has_wiki"),
+        ("repo_for", "public", "zz_unknown_layer_key"),
+        ("repos", f"{ME}/pub", "zz_unknown_override"),
+        ("repos", f"{ME}/pub", "retention_days"),
+    ]
+    return data, named
+
+
+@pytest.mark.parametrize("argv", MODES)
+def test_every_offending_key_named_before_any_request(
+    gs: Harness, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    """REQ-026: missing, unknown and mistyped keys are all named; nothing is sent."""
+    data, named = many_offences()
+    use(gs, data)
+    text, used, prompts = refused(gs, argv, capsys)
+    missing = [p for p in named if not names(key_pattern(p), text)]
+    assert not missing, text
+    assert used == []
+    assert prompts == []
+    assert gs.fakes == {}
+
+
+@pytest.mark.parametrize(
+    ("change", "key"),
+    [
+        (lambda d: d.pop("skip_forks"), ("skip_forks",)),
+        (lambda d: d["repo"].pop("pull_request_rule"), ("repo", "pull_request_rule")),
+        (lambda d: d["org"].update(zz_new=[]), ("org", "zz_new")),
+        (lambda d: d["repo"]["by_hand"].update({"A → B": "x"}), ("repo", "by_hand")),
+        (lambda d: d.update(skip_forks=0), ("skip_forks",)),
+        (lambda d: d["org"].update(retention_days=True), ("org", "retention_days")),
+        (lambda d: d["org"].update(retention_days=1.5), ("org", "retention_days")),
+        (
+            lambda d: d["repo"].update(required_checks=[True]),
+            ("repo", "required_checks"),
+        ),
+        (lambda d: d["repo"].update(settings=[]), ("repo", "settings")),
+        (lambda d: d["repo"].update(retention_days={}), ("repo", "retention_days")),
+        (
+            lambda d: d["account"].update(email_visibility=[]),
+            ("account", "email_visibility"),
+        ),
+        (lambda d: d["org"].update(budget={"budget_amount": 0}), ("org", "budget")),
+        (
+            lambda d: d["repos"].update({"octo-user/pub": {"skip": "yes"}}),
+            ("repos", "octo-user/pub", "skip"),
+        ),
+        (
+            lambda d: d["repo_for"]["private"].update(retention_days="x"),
+            ("repo_for", "private", "retention_days"),
+        ),
+    ],
+    ids=[
+        "missing-top",
+        "missing-table",
+        "unknown-in-table",
+        "unknown-by-hand",
+        "int-for-bool",
+        "bool-for-int",
+        "float-for-int",
+        "bool-in-string-list",
+        "array-for-table",
+        "table-for-int",
+        "array-for-string",
+        "table-missing-key",
+        "override-type",
+        "layer-type",
+    ],
+)
+def test_each_kind_of_offence_refused(
+    gs: Harness, capsys: pytest.CaptureFixture[str], change: Any, key: tuple[str, ...]
+) -> None:
+    """REQ-026: each offence alone refuses the run and names its key."""
+    data = policy_data()
+    change(data)
+    use(gs, data)
+    text, used, prompts = refused(gs, [], capsys)
+    assert names(key_pattern(key), text), text
+    assert used == prompts == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [None, "", "x = [", "skip_forks = = true", b"\xff\xfe", "[repo]\n[repo]\n"],
+    ids=["missing", "empty", "unclosed", "bad-syntax", "not-utf8", "table-twice"],
+)
+@pytest.mark.parametrize("argv", MODES)
+def test_missing_or_invalid_policy_refused(
+    gs: Harness,
+    capsys: pytest.CaptureFixture[str],
+    content: str | bytes | None,
+    argv: list[str],
+) -> None:
+    """REQ-026: a missing, empty or non-TOML ./policy.toml refuses every run."""
+    path = gs.tmp / "policy.toml"
+    if content is None:
+        path.unlink()
+    elif isinstance(content, bytes):
+        path.write_bytes(content)
+    else:
+        path.write_text(content, encoding="utf-8")
+    text, used, prompts = refused(gs, argv, capsys)
+    assert "policy" in text.lower()
+    assert used == prompts == []
+    assert gs.fakes == {}
+
+
+def test_missing_policy_option_file_refused(
+    gs: Harness, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """REQ-026: --policy PATH that doesn't exist refuses, even with ./policy.toml."""
+    text, used, prompts = refused(
+        gs, ["--policy", str(gs.tmp / "nowhere.toml")], capsys
+    )
+    assert "nowhere.toml" in text
+    assert used == prompts == []
+
+
+def test_policy_option_wins_over_the_current_directory(gs: Harness) -> None:
+    """REQ-026: the file given with --policy is the one checked, not ./policy.toml."""
+    use(gs, "not toml [")
+    good = gs.tmp / "elsewhere.toml"
+    good.write_text(TEST_POLICY, encoding="utf-8")
+    r = gs.run(["--policy", str(good)], FakeGitHub())
+    assert ME in r.lines
+    bad = policy_data()
+    del bad["skip_forks"]
+    good.write_text(toml(bad), encoding="utf-8")
+    use(gs, TEST_POLICY)
+    with pytest.raises(SystemExit, match="skip_forks"):
+        gs.run(["--policy", str(good)], FakeGitHub())
+
+
+# REQ-027 ---------------------------------------------------------------------
+
+
+def test_example_round_trips_through_the_test_writer() -> None:
+    """The TOML writer the policy tests use loses nothing."""
+    assert tomllib.loads(toml(EXAMPLE)) == EXAMPLE
+
+
+@pytest.mark.parametrize("argv", MODES)
+def test_example_passes_as_it_is(gs: Harness, argv: list[str]) -> None:
+    """REQ-027: policy.example.toml, unchanged, starts every kind of run."""
+    if "--ci" in argv:
+        make = gs.ci()
+        r = gs.run([*argv, "--policy", str(EXAMPLE_PATH)], make_api=make)
+    else:
+        r = gs.run([*argv, "--policy", str(EXAMPLE_PATH)], FakeGitHub())
+    assert r.rc in (0, 1)
+    assert "octo-user/pub" in r.lines
+    assert "Traceback" not in r.text
+
+
+def test_example_holds_every_key_the_tool_uses(
+    gs: Harness, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """REQ-027: leaving out any key of the example refuses the run, naming it.
+
+    The optional layer tables (repo_for, repos) hold no keys of their own.
+    """
+    problems = []
+    paths = [p for p in leaves(EXAMPLE) if p[0] not in LAYERS]
+    assert len(paths) > 200
+    for path in paths:
+        data = copy.deepcopy(EXAMPLE)
+        table = data
+        for part in path[:-1]:
+            table = table[part]
+        del table[path[-1]]
+        use(gs, data)
+        text, used, _ = refused(gs, [], capsys)
+        if not names(key_pattern(path), text) or used:
+            problems.append(path)
+    assert not problems
+
+
+# REQ-028 ---------------------------------------------------------------------
+
+
+def allowlists(data: Any, path: str = "") -> Iterator[tuple[str, Any]]:
+    """Every allowed_* list, anywhere in the policy."""
+    if isinstance(data, dict):
+        for key, value in data.items():
+            here = f"{path}.{key}" if path else key
+            if key.startswith("allowed_") and isinstance(value, list):
+                yield here, value
+            yield from allowlists(value, here)
+
+
+def test_example_publishes_nothing_of_the_owner() -> None:
+    """REQ-028: empty allowlists and overrides, nothing skipped, no CI apply."""
+    found = dict(allowlists(EXAMPLE))
+    # GitHub's own ruleset parameter, the merge methods a PR may use; not a
+    # list of entries found on GitHub.
+    del found["repo.pull_request_rule.allowed_merge_methods"]
+    assert len(found) > 30
+    assert {k: v for k, v in found.items() if v != []} == {}
+    assert EXAMPLE["repos"] == {}
+    assert EXAMPLE["skip_forks"] is False
+    assert EXAMPLE["skip_archived"] is False
+    assert EXAMPLE["allow_ci_apply"] is False
+    # The action-source patterns are placeholders, not anyone's names.
+    patterns = EXAMPLE["repo"]["allowed_action_sources"]["patterns_allowed"]
+    assert all(re.fullmatch(r"\{(owner|me)\}/\*", p) for p in patterns)
+
+
+def test_example_checks_forks_and_archived_repos(gs: Harness) -> None:
+    """REQ-028: run with the example, forks and archived repos are checked."""
+    r = gs.run(["--policy", str(EXAMPLE_PATH)], FakeGitHub())
+    for name in ("octo-user/forked", "octo-user/old", "acme/orgfork", "acme/orgold"):
+        assert r.one(name, "Dependabot alerts")
+
+
+# REQ-005 ---------------------------------------------------------------------
+
+
+def retention_writes(fake: FakeGitHub) -> dict[str, int]:
+    """The retention days --apply sent to each repo."""
+    return {
+        p.removeprefix("/repos/").removesuffix(RETENTION): b["days"]
+        for m, p, b in fake.changes()
+        if p.startswith("/repos/") and p.endswith(RETENTION)
+    }
+
+
+def test_layers_give_each_kind_of_repo_its_value(gs: Harness) -> None:
+    """REQ-005: owner type, visibility, the pair and a named repo, later wins."""
+    data = policy_data()
+    data["repo"]["retention_days"] = 10
+    data["repo_for"]["user"] = {"retention_days": 11}
+    data["repo_for"]["organization"] = {"retention_days": 12}
+    data["repo_for"]["private"]["retention_days"] = 13
+    data["repo_for"]["organization_public"] = {"retention_days": 14}
+    data["repos"] = {"Octo-User/Forked": {"retention_days": 15}}
+    use(gs, data)
+    fake = FakeGitHub()
+    gs.run(["--apply"], fake)
+    assert retention_writes(fake) == {
+        "octo-user/pub": 11,
+        "octo-user/.github": 11,
+        "octo-user/repo-template": 11,
+        "octo-user/priv": 13,
+        "octo-user/notes": 13,
+        "octo-user/forked": 15,
+        "acme/orgpub": 14,
+        "acme/orgfork": 14,
+        "acme/orgpriv": 13,
+    }
+    org = [b for m, p, b in fake.changes() if p == f"/orgs/{ORG}{RETENTION}"]
+    assert org == [{"days": EXAMPLE["org"]["retention_days"]}]
+
+
+def test_without_layers_every_repo_gets_the_same_value(gs: Harness) -> None:
+    """REQ-005: with only [repo], forks, templates and the rest are treated alike."""
+    data = policy_data()
+    data["repo"]["retention_days"] = 21
+    data["repo_for"] = {}
+    use(gs, data)
+    fake = FakeGitHub()
+    gs.run(["--apply"], fake)
+    found = retention_writes(fake)
+    live = {
+        r["full_name"]
+        for rs in default_repos().values()
+        for r in rs
+        if not r["archived"]
+    }
+    assert found == dict.fromkeys(live, 21)
+
+
+def test_named_repo_value_is_checked_for_that_repo_only(gs: Harness) -> None:
+    """REQ-005: a check holds a named repo to its own value, others to [repo]."""
+    data = policy_data()
+    data["repos"] = {f"{ME}/forked": {"retention_days": 15}}
+    use(gs, data)
+    days = {"days": 15}
+    routes = {rf"^/repos/[^/]+/[^/]+{RETENTION}$": days}
+    r = gs.run([], FakeGitHub(routes=routes))
+    label = "Actions logs and artifacts retention"
+    assert r.one(f"{ME}/forked", label)[1] == "✔"
+    assert r.one(f"{ME}/pub", label)[1] == "✘"
+    assert r.one(f"{ORG}/orgfork", label)[1] == "✘"
+
+
+# REQ-006, REQ-007 -------------------------------------------------------------
+
+
+def test_allowlist_from_the_policy_fails_only_other_entries(gs: Harness) -> None:
+    """REQ-006: an entry the policy allows passes; one it doesn't fails, by name."""
+    data = policy_data()
+    data["repo"]["allowed_collaborators"] = ["friend"]
+    use(gs, data)
+    route = rf"^/repos/{ME}/pub/collaborators"
+    label = "collaborators and invites"
+    r = gs.run([], FakeGitHub(routes={route: [{"login": "friend"}]}))
+    assert r.one(f"{ME}/pub", label)[1] == "✔"
+    both = [{"login": "friend"}, {"login": "stranger"}]
+    r = gs.run([], FakeGitHub(routes={route: both}))
+    _, mark, _, details = r.one(f"{ME}/pub", label)
+    assert mark == "✘"
+    assert "stranger" in " ".join(details)
+    assert "friend" not in " ".join(details)
+
+
+def test_changed_policy_values_are_the_wanted_ones(gs: Harness) -> None:
+    """REQ-007: values changed in the policy are what --apply sends and checks."""
+    data = policy_data()
+    data["repo"]["settings"]["has_wiki"] = True
+    data["repo"]["workflow_permissions"]["default_workflow_permissions"] = "write"
+    data["org"]["settings"]["default_repository_permission"] = "none"
+    data["org"]["retention_days"] = 30
+    data["account"]["by_hand"]["Repositories → default branch name"] = "trunk"
+    use(gs, data)
+    fake = FakeGitHub()
+    r = gs.run(["--apply"], fake)
+    sent: dict[tuple[str, str], Any] = {}
+    for m, p, b in fake.changes():
+        merged = sent.get((m, p))
+        sent[m, p] = {**merged, **b} if isinstance(merged, dict) else b
+    pub = f"/repos/{ME}/pub"
+    assert sent["PATCH", pub]["has_wiki"] is True
+    workflow = sent["PUT", f"{pub}/actions/permissions/workflow"]
+    assert workflow["default_workflow_permissions"] == "write"
+    org = {
+        k: v for (m, p), b in sent.items() if p == f"/orgs/{ORG}" for k, v in b.items()
+    }
+    assert org["default_repository_permission"] == "none"
+    assert sent["PUT", f"/orgs/{ORG}{RETENTION}"] == {"days": 30}
+    texts = {i[2] for i in r.lines[ME]}
+    assert "Settings → Repositories → default branch name: trunk" in texts
+    path = rf"^{pub}/actions/permissions/workflow$"
+    old = {
+        "default_workflow_permissions": "read",
+        "can_approve_pull_request_reviews": False,
+    }
+    r = gs.run([], FakeGitHub(routes={path: old}))
+    assert r.one(f"{ME}/pub", "Actions token permissions")[1] == "✘"
+
+
+# REQ-008 ---------------------------------------------------------------------
+
+BOTH = f"{ME}/both"  # a fork that is archived
+
+
+def skip_world() -> FakeGitHub:
+    """The default world plus a repo that is both a fork and archived."""
+    repos = default_repos()
+    repos[ME].append(repo(BOTH, fork=True, archived=True))
+    return FakeGitHub(repos=repos)
+
+
+def lines_naming(text: str, name: str) -> list[str]:
+    """Output lines naming a repo (as a whole name)."""
+    rx = re.compile(rf"(?<![\w.-]){re.escape(name)}(?![\w.-])")
+    return [line for line in text.splitlines() if rx.search(line)]
+
+
+def untouched(fakes: list[FakeGitHub], name: str) -> bool:
+    """Whether no request went to a repo, by path or GraphQL node."""
+    for fake in fakes:
+        for _, path, body in fake.calls:
+            if path == f"/repos/{name}" or path.startswith(f"/repos/{name}/"):
+                return False
+            if path == "/graphql" and f"R_{name}" in json.dumps(body):
+                return False
+    return True
+
+
+def run_with(gs: Harness, argv: list[str]) -> tuple[Run, list[FakeGitHub]]:
+    """Runs argv against the skip world; the run and every fake it used."""
+    if "--ci" in argv:
+        r = gs.run(argv, make_api=gs.ci(world=lambda owner: skip_world_for(owner)))
+        return r, list(gs.fakes.values())
+    fake = skip_world()
+    return gs.run(argv, fake), [fake]
+
+
+def skip_world_for(owner: str) -> FakeGitHub:
+    """The skip world as an installation of owner sees it."""
+    fake = skip_world()
+    fake.installation = owner
+    return fake
+
+
+FORKS = [f"{ME}/forked", f"{ORG}/orgfork"]
+ARCHIVED = [f"{ME}/old", f"{ORG}/orgold"]
+
+
+@pytest.mark.parametrize(
+    ("switches", "left_out", "kept"),
+    [
+        ({"skip_forks": True}, [*FORKS, BOTH], ARCHIVED),
+        ({"skip_archived": True}, [*ARCHIVED, BOTH], FORKS),
+        ({"skip_forks": True, "skip_archived": True}, [*FORKS, *ARCHIVED, BOTH], []),
+    ],
+    ids=["forks", "archived", "both"],
+)
+@pytest.mark.parametrize("argv", [[], ["--apply"], ["--ci"]])
+def test_skipped_repos_get_one_line_and_no_request(
+    gs: Harness,
+    switches: dict[str, bool],
+    left_out: list[str],
+    kept: list[str],
+    argv: list[str],
+) -> None:
+    """REQ-008: each switch leaves its repos out alone, with one line naming each."""
+    data = policy_data()
+    data.update(switches)
+    use(gs, data)
+    r, fakes = run_with(gs, argv)
+    for name in left_out:
+        assert name not in r.lines
+        assert len(lines_naming(r.text, name)) == 1, lines_naming(r.text, name)
+        assert untouched(fakes, name), name
+    for name in kept:
+        assert name in r.lines
+    assert {f"{ME}/pub", f"{ORG}/orgpriv"} <= set(r.lines)
+
+
+def test_skipped_repo_given_to_apply_is_left_out(gs: Harness) -> None:
+    """REQ-008: --apply OWNER/REPO on a skipped fork sends nothing to it."""
+    data = policy_data()
+    data["skip_forks"] = True
+    use(gs, data)
+    fake = skip_world()
+    r = gs.run(["--apply", f"{ME}/forked"], fake)
+    assert f"{ME}/forked" not in r.lines
+    assert lines_naming(r.text, f"{ME}/forked")
+    assert fake.changes() == []
+    # Reading the repo itself is how the tool learns it's a fork; nothing more.
+    to_it = [(m, p) for m, p, _ in fake.calls if p.startswith(f"/repos/{ME}/forked")]
+    assert set(to_it) <= {("GET", f"/repos/{ME}/forked")}
+    assert fake.mutations() == []
+
+
+def test_skipped_repo_given_to_apply_gets_one_line(gs: Harness) -> None:
+    """REQ-008: --apply OWNER/REPO on a skipped fork prints one line naming it."""
+    data = policy_data()
+    data["skip_forks"] = True
+    use(gs, data)
+    r = gs.run(["--apply", f"{ME}/forked"], skip_world())
+    assert len(lines_naming(r.text, f"{ME}/forked")) == 1, r.text
+
+
+# REQ-009 ---------------------------------------------------------------------
+
+
+def no_change_to(fakes: list[FakeGitHub], name: str) -> bool:
+    """Whether no change (write or mutation) went to a repo."""
+    for fake in fakes:
+        for _, path, body in fake.changes():
+            if path == f"/repos/{name}" or path.startswith(f"/repos/{name}/"):
+                return False
+            if path == "/graphql" and f"R_{name}" in json.dumps(body):
+                return False
+    return True
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["--apply"], ["--apply", f"{ME}/old"], ["--apply", f"{ORG}/orgold"]],
+)
+def test_archived_repos_never_changed(gs: Harness, argv: list[str]) -> None:
+    """REQ-009: --apply sends no write or mutation to archived repos; it checks them."""
+    fake = FakeGitHub()
+    r = gs.run(argv, fake)
+    for name in ARCHIVED:
+        assert no_change_to([fake], name), name
+    if len(argv) == 2:
+        assert fake.changes() == []
+        assert set(r.lines) == {argv[1]}
+    for name in ARCHIVED if len(argv) == 1 else argv[1:]:
+        assert r.one(name, "Dependabot alerts")[1] in ("✔", "✘")
+
+
+def test_archived_repos_never_changed_from_ci(gs: Harness) -> None:
+    """REQ-009: --ci --apply, allowed by the policy, doesn't change archived repos."""
+    data = policy_data()
+    data["allow_ci_apply"] = True
+    use(gs, data)
+    r = gs.run(["--ci", "--apply"], make_api=gs.ci())
+    fakes = list(gs.fakes.values())
+    assert any(f.changes() for f in fakes)
+    for name in ARCHIVED:
+        assert name in r.lines
+        assert no_change_to(fakes, name), name
+
+
+# REQ-011 ---------------------------------------------------------------------
+
+
+def test_apply_changes_what_differs_everywhere(gs: Harness) -> None:
+    """REQ-011: bare --apply fixes every managed line that fails a check, everywhere.
+
+    Archived repos are left as they are (REQ-009).
+    """
+    routes = {
+        rf"^/orgs/{ORG}/code-security/configurations": [
+            {"id": 3, "name": "GitHub recommended", "target_type": "global"}
+        ]
+    }
+    before = gs.run([], FakeGitHub(routes=routes))
+    fake = FakeGitHub(routes=routes)
+    after = gs.run(["--apply"], fake)
+    differs = {
+        (n, i[2].split(": ")[0])
+        for n, items in before.lines.items()
+        for i in items
+        if i[0] == "Managed" and i[1] == "✘" and n not in ARCHIVED
+    }
+    assert {n for n, _ in differs} >= {ORG, *FORKS, f"{ME}/pub", f"{ORG}/orgpriv"}
+    still = [
+        (n, i[2], i[3])
+        for n, items in after.lines.items()
+        for i in items
+        if (n, i[2].split(": ")[0]) in differs and i[1] != "✔"
+    ]
+    assert not still
+    for name in {n for n, _ in differs} - {ORG}:
+        assert not no_change_to([fake], name), name
+    assert any(p.startswith(f"/orgs/{ORG}") for _, p, _ in fake.changes())

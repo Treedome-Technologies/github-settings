@@ -1,0 +1,496 @@
+"""
+apicheck
+
+Watches GitHub's REST API for changes: builds the API snapshot (the answer
+fields of every GET the tool reads, and the endpoints that change watched
+settings) from GitHub's published OpenAPI description, compares a fresh one
+with the committed snapshot, and flags fields in live answers that the
+snapshot doesn't know.
+"""
+
+import json
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+######################################################################################
+#                                      Globals                                       #
+######################################################################################
+
+# GitHub's official OpenAPI description of api.github.com, for the API version
+# the tool uses (MIT licensed). Downloaded without any token.
+DESCRIPTION_URL = (
+    "https://raw.githubusercontent.com/github/rest-api-description/main/"
+    "descriptions/api.github.com/api.github.com.2022-11-28.json"
+)
+# The download stops beyond this size (the description is about 14 MB).
+MAX_DESCRIPTION_BYTES = 64 * 1024 * 1024
+DOWNLOAD_TIMEOUT = 120
+
+# The committed snapshot, rewritten by --update-api-snapshot.
+SNAPSHOT_PATH = Path(__file__).parent / "api_snapshot.json"
+
+# Methods whose endpoints change things, watched for new ones.
+WRITE_METHODS = ("put", "patch", "delete")
+
+# The report kind of the API sections' headings.
+API_KIND = "API snapshot"
+
+# GitHub's REST API, watched for changes (REQ-023 to REQ-025). API_READS: the
+# GETs this tool reads that return settings, as GitHub's path templates; the
+# API snapshot keeps each one's answer fields. Left out: reads that list
+# people, keys, repos, packages, apps, runs or files (their fields aren't
+# settings and change often), languages (keyed by language name), and answers
+# with no body (vulnerability-alerts, public_members).
+API_READS = (
+    "/user",
+    "/user/emails",
+    "/user/interaction-limits",
+    "/orgs/{org}",
+    "/orgs/{org}/interaction-limits",
+    "/orgs/{org}/hooks",
+    "/orgs/{org}/actions/secrets",
+    "/orgs/{org}/dependabot/secrets",
+    "/orgs/{org}/codespaces/secrets",
+    "/orgs/{org}/actions/variables",
+    "/orgs/{org}/private-registries",
+    "/orgs/{org}/actions/oidc/customization/sub",
+    "/orgs/{org}/organization-roles",
+    "/orgs/{org}/properties/schema",
+    "/orgs/{org}/code-security/configurations",
+    "/orgs/{org}/code-security/configurations/defaults",
+    "/orgs/{org}/settings/immutable-releases",
+    "/orgs/{org}/actions/permissions",
+    "/orgs/{org}/actions/permissions/artifact-and-log-retention",
+    "/orgs/{org}/actions/permissions/fork-pr-contributor-approval",
+    "/orgs/{org}/actions/permissions/fork-pr-workflows-private-repos",
+    "/orgs/{org}/actions/permissions/workflow",
+    "/orgs/{org}/actions/permissions/self-hosted-runners",
+    "/organizations/{org}/settings/billing/budgets",
+    "/repos/{owner}/{repo}",
+    "/repos/{owner}/{repo}/immutable-releases",
+    "/repos/{owner}/{repo}/actions/permissions",
+    "/repos/{owner}/{repo}/actions/permissions/selected-actions",
+    "/repos/{owner}/{repo}/actions/permissions/artifact-and-log-retention",
+    "/repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval",
+    "/repos/{owner}/{repo}/actions/permissions/fork-pr-workflows-private-repos",
+    "/repos/{owner}/{repo}/actions/permissions/workflow",
+    "/repos/{owner}/{repo}/actions/permissions/access",
+    "/repos/{owner}/{repo}/actions/runners",
+    "/repos/{owner}/{repo}/actions/oidc/customization/sub",
+    "/repos/{owner}/{repo}/actions/secrets",
+    "/repos/{owner}/{repo}/actions/variables",
+    "/repos/{owner}/{repo}/private-vulnerability-reporting",
+    "/repos/{owner}/{repo}/automated-security-fixes",
+    "/repos/{owner}/{repo}/code-scanning/default-setup",
+    "/repos/{owner}/{repo}/rulesets",
+    "/repos/{owner}/{repo}/rulesets/{ruleset_id}",
+    "/repos/{owner}/{repo}/properties/values",
+    "/repos/{owner}/{repo}/branches/{branch}/protection",
+    "/repos/{owner}/{repo}/environments",
+    "/repos/{owner}/{repo}/environments/{environment_name}/variables",
+    "/repos/{owner}/{repo}/interaction-limits",
+    "/repos/{owner}/{repo}/hooks",
+    "/repos/{owner}/{repo}/pages",
+    "/repos/{owner}/{repo}/dependabot/secrets",
+    "/repos/{owner}/{repo}/codespaces/secrets",
+    "/repos/{owner}/{repo}/autolinks",
+)
+# Objects whose own keys are settings too, kept as "OBJECT.KEY": new security
+# toggles appear in a repo's security_and_analysis.
+API_NESTED_FIELDS = ("security_and_analysis",)
+# Fields GitHub answers with that its description lacks: treated as known.
+# Template -> field names, as in API_READS and the snapshot.
+API_EXTRA_FIELDS = {
+    "/orgs/{org}": {"secret_scanning_validity_checks_enabled"},
+    "/repos/{owner}/{repo}": {"security_and_analysis.secret_scanning_validity_checks"},
+}
+# Changes watched in GitHub's description: PUT, PATCH and DELETE endpoints
+# under these paths, in these x-github categories (new ways to change things).
+WATCHED_PREFIXES = (
+    "/repos/{owner}/{repo}",
+    "/orgs/{org}",
+    "/organizations/{org}",
+    "/user",
+)
+WATCHED_CATEGORIES = {
+    "actions",
+    "billing",
+    "repos",
+    "orgs",
+    "code-security",
+    "code-scanning",
+    "dependabot",
+    "secret-scanning",
+    "interactions",
+    "pages",
+    "deployments",
+    "private-registries",
+    "codespaces",
+    "users",
+}
+
+# Every (template, field) a live answer had that the snapshot doesn't know,
+# collected during a run and reported at its end.
+UNKNOWN: set[tuple[str, str]] = set()
+# The snapshot's fields per template, loaded once per run (None: not yet).
+KNOWN: dict[str, Any] = {"fields": None}
+
+######################################################################################
+#                                Functions / Classes                                 #
+######################################################################################
+
+
+# Most schemas one answer may expand into; GitHub's largest use a few hundred.
+MAX_SCHEMA_NODES = 20000
+
+
+def download_description() -> dict[str, Any]:
+    """
+    download_description
+
+    Downloads GitHub's REST API description over HTTPS, with no token and no
+    redirect followed off api.github.com (the installed opener refuses those),
+    and parses it as plain JSON.
+
+    Returns:
+        dict: The OpenAPI description.
+
+    Raises:
+        ValueError: If it's larger than MAX_DESCRIPTION_BYTES or isn't a JSON
+            object.
+    """
+    req = urllib.request.Request(DESCRIPTION_URL)
+    req.add_header("Accept", "application/json")
+    # The URL is the fixed https:// constant above; no header carries a token.
+    with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as resp:  # noqa: S310
+        raw = resp.read(MAX_DESCRIPTION_BYTES + 1)
+    if len(raw) > MAX_DESCRIPTION_BYTES:
+        raise ValueError(f"description larger than {MAX_DESCRIPTION_BYTES} bytes")
+    found = json.loads(raw)
+    if not isinstance(found, dict):
+        raise ValueError("description isn't a JSON object")
+    return found
+
+
+def resolve(spec: dict[str, Any], node: Any) -> Any:
+    """
+    resolve
+
+    Follows a local "$ref" (and any chain of them) in the description.
+
+    Args:
+        spec (dict): The OpenAPI description.
+        node: A schema or response, possibly {"$ref": "#/..."}.
+
+    Returns:
+        The node it points to, or the node itself without a $ref.
+
+    Raises:
+        ValueError: If a $ref isn't local, doesn't resolve or loops.
+    """
+    for _ in range(32):
+        if not isinstance(node, dict) or "$ref" not in node:
+            return node
+        ref = node["$ref"]
+        if not isinstance(ref, str) or not ref.startswith("#/"):
+            raise ValueError(f"unsupported $ref: {ref!r}")
+        node = spec
+        for part in ref[2:].split("/"):
+            node = node.get(part) if isinstance(node, dict) else None
+        if node is None:
+            raise ValueError(f"unresolved $ref: {ref}")
+    raise ValueError("$ref chain too long")
+
+
+def properties(
+    spec: dict[str, Any], schema: Any, depth: int = 0, budget: list[int] | None = None
+) -> dict[str, Any]:
+    """
+    properties
+
+    Collects an answer schema's top-level properties: through $ref, merged
+    over allOf, anyOf and oneOf, and for an array, its items' properties.
+
+    Args:
+        spec (dict): The OpenAPI description.
+        schema: The schema.
+        depth (int): Nesting so far, to stop a schema that loops.
+        budget (list[int] | None): Schemas left to visit, shared by one call
+            tree, so a schema that fans out widely can't run for long.
+
+    Returns:
+        dict[str, Any]: Property name -> its schema.
+
+    Raises:
+        ValueError: If the schema nests too deep or is too large.
+    """
+    if depth > 16:
+        raise ValueError("schema nests too deep")
+    budget = [MAX_SCHEMA_NODES] if budget is None else budget
+    budget[0] -= 1
+    if budget[0] < 0:
+        raise ValueError("schema is too large")
+    schema = resolve(spec, schema)
+    if not isinstance(schema, dict):
+        return {}
+    found: dict[str, Any] = {}
+    if isinstance(schema.get("properties"), dict):
+        found.update(schema["properties"])
+    for key in ("allOf", "anyOf", "oneOf"):
+        for sub in schema.get(key) or []:
+            found.update(properties(spec, sub, depth + 1, budget))
+    if not found and "items" in schema:
+        found.update(properties(spec, schema["items"], depth + 1, budget))
+    return found
+
+
+def answer_fields(spec: dict[str, Any], template: str) -> list[str]:
+    """
+    answer_fields
+
+    Lists the fields of one GET endpoint's 200 answer, plus "OBJECT.KEY" for
+    the keys of each API_NESTED_FIELDS object in it.
+
+    Args:
+        spec (dict): The OpenAPI description.
+        template (str): The path template, e.g. /repos/{owner}/{repo}.
+
+    Returns:
+        list[str]: Sorted field names.
+
+    Raises:
+        ValueError: If the description has no GET for the template.
+    """
+    get = (spec.get("paths") or {}).get(template, {}).get("get")
+    if not isinstance(get, dict):
+        raise ValueError(f"no GET {template} in GitHub's description")
+    answer = resolve(spec, (get.get("responses") or {}).get("200"))
+    content = answer.get("content") if isinstance(answer, dict) else None
+    media: Any = None
+    if isinstance(content, dict):
+        media = content.get("application/json") or next(iter(content.values()), None)
+    props = properties(spec, media.get("schema") if isinstance(media, dict) else None)
+    names = set(props)
+    for nested in API_NESTED_FIELDS:
+        if nested in props:
+            names |= {f"{nested}.{k}" for k in properties(spec, props[nested])}
+    return sorted(names)
+
+
+def watched_endpoints(spec: dict[str, Any]) -> list[str]:
+    """
+    watched_endpoints
+
+    Lists the description's endpoints that change things under
+    WATCHED_PREFIXES, in WATCHED_CATEGORIES.
+
+    Args:
+        spec (dict): The OpenAPI description.
+
+    Returns:
+        list[str]: Sorted "METHOD /path" lines.
+    """
+    found = []
+    for path, ops in (spec.get("paths") or {}).items():
+        if not isinstance(ops, dict) or not any(
+            path == p or path.startswith(p + "/") for p in WATCHED_PREFIXES
+        ):
+            continue
+        for method in WRITE_METHODS:
+            op = ops.get(method)
+            meta = op.get("x-github") if isinstance(op, dict) else None
+            if isinstance(meta, dict) and meta.get("category") in (WATCHED_CATEGORIES):
+                found.append(f"{method.upper()} {path}")
+    return sorted(found)
+
+
+def build_snapshot(spec: dict[str, Any]) -> dict[str, Any]:
+    """
+    build_snapshot
+
+    Builds the API snapshot from GitHub's description.
+
+    Args:
+        spec (dict): The OpenAPI description.
+
+    Returns:
+        dict: {"fields": {template: [field, ...]}, "endpoints": ["METHOD /path", ...]},
+        each sorted.
+
+    Raises:
+        ValueError: If a template in API_READS isn't in the description.
+    """
+    return {
+        "fields": {t: answer_fields(spec, t) for t in sorted(API_READS)},
+        "endpoints": watched_endpoints(spec),
+    }
+
+
+def snapshot_text(snapshot: dict[str, Any]) -> str:
+    """
+    snapshot_text
+
+    Formats a snapshot as the committed file holds it: sorted keys, one item
+    per line, so a change reads as a small diff.
+
+    Args:
+        snapshot (dict): As from build_snapshot.
+
+    Returns:
+        str: The JSON text, ending in a newline.
+    """
+    return json.dumps(snapshot, indent=2, sort_keys=True) + "\n"
+
+
+def read_snapshot() -> dict[str, Any]:
+    """
+    read_snapshot
+
+    Reads the committed API snapshot.
+
+    Returns:
+        dict: As from build_snapshot.
+    """
+    found: dict[str, Any] = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+    return found
+
+
+def write_snapshot(snapshot: dict[str, Any]) -> None:
+    """
+    write_snapshot
+
+    Rewrites the committed API snapshot.
+
+    Args:
+        snapshot (dict): As from build_snapshot.
+    """
+    SNAPSHOT_PATH.write_text(snapshot_text(snapshot), encoding="utf-8")
+
+
+def compare(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """
+    compare
+
+    Lists every difference between two snapshots: endpoints and fields added
+    or gone.
+
+    Args:
+        old (dict): The committed snapshot.
+        new (dict): A fresh one from GitHub's description.
+
+    Returns:
+        list[str]: One line per difference, endpoints first, sorted.
+    """
+    old_eps, new_eps = set(old.get("endpoints", [])), set(new.get("endpoints", []))
+    lines = [f"new endpoint from GitHub: {e}" for e in sorted(new_eps - old_eps)]
+    lines += [f"endpoint gone from GitHub: {e}" for e in sorted(old_eps - new_eps)]
+    old_fields, new_fields = old.get("fields", {}), new.get("fields", {})
+    for template in sorted(set(old_fields) | set(new_fields)):
+        was, now = set(old_fields.get(template, [])), set(new_fields.get(template, []))
+        lines += [
+            f"new field from GitHub: {f} in {template}" for f in sorted(now - was)
+        ]
+        lines += [
+            f"field gone from GitHub: {f} in {template}" for f in sorted(was - now)
+        ]
+    return lines
+
+
+def match(path: str, templates: list[str]) -> str | None:
+    """
+    match
+
+    Finds the path template a request path belongs to: literal segments match
+    exactly, a {param} matches one segment, and a trailing {path} the rest.
+    The template with the most literal segments wins.
+
+    Args:
+        path (str): A request path, with or without a query string.
+        templates (list[str]): Path templates.
+
+    Returns:
+        str | None: The matching template, or None.
+    """
+    parts = path.split("?", 1)[0].split("/")
+    best, best_literals = None, -1
+    for template in templates:
+        want = template.split("/")
+        if want[-1] == "{path}" and len(parts) >= len(want):
+            have = parts[: len(want) - 1]
+            want = want[:-1]
+        elif len(want) == len(parts):
+            have = parts
+        else:
+            continue
+        literals = 0
+        for w, h in zip(want, have, strict=True):
+            if w.startswith("{"):
+                if not h:
+                    break
+            elif w == h:
+                literals += 1
+            else:
+                break
+        else:
+            if literals > best_literals:
+                best, best_literals = template, literals
+    return best
+
+
+def answer_keys(answer: Any) -> set[str]:
+    """
+    answer_keys
+
+    Lists the fields of a live answer the way the snapshot keeps them: an
+    object's keys plus "OBJECT.KEY" for API_NESTED_FIELDS, or for a list,
+    those of every item.
+
+    Args:
+        answer: A parsed GitHub answer.
+
+    Returns:
+        set[str]: The field names; empty for anything else.
+    """
+    if isinstance(answer, list):
+        return set().union(*(answer_keys(i) for i in answer if isinstance(i, dict)))
+    if not isinstance(answer, dict):
+        return set()
+    keys = set(answer)
+    for nested in API_NESTED_FIELDS:
+        if isinstance(answer.get(nested), dict):
+            keys |= {f"{nested}.{k}" for k in answer[nested]}
+    return keys
+
+
+def note_fields(path: str, answer: Any) -> None:
+    """
+    note_fields
+
+    Records every field in a GET answer that the API snapshot doesn't know
+    (nor API_EXTRA_FIELDS), for the run's GitHub API section. Paths the
+    snapshot doesn't cover, and answers without fields, are left alone.
+
+    Args:
+        path (str): The request path, with any query string.
+        answer: The parsed answer.
+    """
+    if KNOWN["fields"] is None:
+        KNOWN["fields"] = read_snapshot().get("fields", {})
+    fields: dict[str, list[str]] = KNOWN["fields"]
+    template = match(path, list(fields))
+    if template is None:
+        return
+    known = set(fields[template]) | API_EXTRA_FIELDS.get(template, set())
+    UNKNOWN.update((template, f) for f in answer_keys(answer) - known)
+
+
+def reset() -> None:
+    """
+    reset
+
+    Starts a run: forgets the unknown fields found so far and reloads the
+    snapshot on first use.
+    """
+    UNKNOWN.clear()
+    KNOWN["fields"] = None
