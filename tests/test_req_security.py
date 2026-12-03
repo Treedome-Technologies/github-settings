@@ -1,4 +1,4 @@
-"""Requirement tests REQ-029..REQ-036: tokens, the visibility guard, escaping."""
+"""Requirement tests REQ-030..REQ-036: tokens, the visibility guard, escaping."""
 
 import contextlib
 import io
@@ -21,7 +21,7 @@ TEMPLATE = Path(__file__).parent.parent / "src/github_settings/report_template.h
     "path", ["@evil.example/x", "evil.example/x", "https://evil.example/x", ""]
 )
 def test_path_that_could_change_host_refused(gs: Harness, path: str) -> None:
-    """REQ-029: a path not starting with / is refused before anything is sent."""
+    """REQ-030: a path not starting with / is refused before anything is sent."""
     shim = gs.wire(lambda token: FakeGitHub())
     with pytest.raises(ValueError, match="refusing"):
         gh.make_api(TOKEN)("GET", path)
@@ -29,7 +29,7 @@ def test_path_that_could_change_host_refused(gs: Harness, path: str) -> None:
 
 
 def test_full_run_only_talks_to_api(gs: Harness) -> None:
-    """REQ-029: every request of an --apply run goes to https://api.github.com/."""
+    """REQ-030: every request of an --apply run goes to https://api.github.com/."""
     fake = FakeGitHub()
     shim = gs.wire(lambda token: fake)
     gs.run(["--apply"], make_api=gh.make_api)
@@ -47,7 +47,7 @@ def test_full_run_only_talks_to_api(gs: Harness) -> None:
     ],
 )
 def test_token_not_sent_after_redirect_off_api(gs: Harness, target: str) -> None:
-    """REQ-029: no token is sent after a redirect away from https://api.github.com."""
+    """REQ-030: no token is sent after a redirect away from https://api.github.com."""
 
     def respond(sent: list[Sent]) -> FakeResponse:
         if len(sent) == 1:
@@ -62,7 +62,7 @@ def test_token_not_sent_after_redirect_off_api(gs: Harness, target: str) -> None
 
 
 def test_token_only_from_hidden_prompt(gs: Harness) -> None:
-    """REQ-030: outside --ci the token comes from getpass, never the environment."""
+    """REQ-031: outside --ci the token comes from getpass, never the environment."""
     gs.mp.setenv("GITHUB_TOKEN", "env-github-token")
     gs.mp.setenv("GH_TOKEN", "env-gh-token")
     gs.mp.setenv("GITHUB_SETTINGS_TOKENS", "octo-user env-app-token")
@@ -83,7 +83,7 @@ def test_token_only_from_hidden_prompt(gs: Harness) -> None:
 @pytest.mark.parametrize("argv", [[], ["--apply"], ["--apply", "octo-user/pub"]])
 @pytest.mark.parametrize("closed", [False, True])
 def test_no_terminal_refused(gs: Harness, argv: list[str], closed: bool) -> None:
-    """REQ-031: outside --ci, if stdin isn't a terminal, it stops before any prompt."""
+    """REQ-032: outside --ci, if stdin isn't a terminal, it stops before any prompt."""
     stdin = io.StringIO()
     if closed:
         stdin.close()
@@ -129,7 +129,7 @@ def token_run(
 def test_token_never_logged(
     gs: Harness, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
-    """REQ-032: no token appears in any log or output, even on failed calls."""
+    """REQ-033: no token appears in any log or output, even on failed calls."""
     text, _ = token_run(gs, argv, capsys)
     assert "Summary" in text
     assert TOKEN not in text
@@ -139,7 +139,7 @@ def test_token_never_logged(
 def test_token_never_written_to_disk(
     gs: Harness, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
-    """REQ-033: no file the run opens for writing (report, summary...) has a token."""
+    """REQ-034: no file the run opens for writing (report, summary...) has a token."""
     _, files = token_run(gs, argv, capsys)
     assert gs.report.resolve() in files
     assert [
@@ -150,7 +150,7 @@ def test_token_never_written_to_disk(
 @pytest.mark.parametrize("method", ["PUT", "PATCH", "POST"])
 @pytest.mark.parametrize("key", ["private", "visibility", "archived"])
 def test_visibility_keys_refused(gs: Harness, method: str, key: str) -> None:
-    """REQ-034: even with writes on, a body with such a top-level key is refused."""
+    """REQ-035: even with writes on, a body with such a top-level key is refused."""
     shim = gs.wire(lambda token: FakeGitHub())
     api = gh.make_api(TOKEN, writes=True)
     with pytest.raises(ValueError, match=rf"refusing to send .*\b{key}\b"):
@@ -161,7 +161,7 @@ def test_visibility_keys_refused(gs: Harness, method: str, key: str) -> None:
 
 
 def test_apply_bodies_pass_the_guard(gs: Harness) -> None:
-    """REQ-034: the tool's own --apply writes are all sent, none with such a key."""
+    """REQ-035: the tool's own --apply writes are all sent, none with such a key."""
     fake = FakeGitHub()
     shim = gs.wire(lambda token: fake)
     r = gs.run(["--apply"], make_api=gh.make_api)

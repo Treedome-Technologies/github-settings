@@ -1,7 +1,7 @@
 """Requirement tests for GraphQL and the newly managed settings.
 
-REQ-016 (GraphQL only where REST can't), REQ-035 (no mutation without --apply),
-REQ-034 (visibility guard on GraphQL variables), and REQ-003/006/007/015/021 for
+REQ-016 (GraphQL only where REST can't), REQ-010 (no mutation without --apply),
+REQ-035 (visibility guard on GraphQL variables), and REQ-003/006/007/015/021 for
 the Sponsor button, Discussions, issue creation, org budgets, the push protection
 link and public org membership.
 """
@@ -85,7 +85,7 @@ def test_discussions_read_through_rest(gs: Harness) -> None:
 
 @pytest.mark.parametrize("ci", [False, True])
 def test_no_mutation_without_apply(gs: Harness, ci: bool) -> None:
-    """REQ-035: an off-policy world draws no mutation from a check or --ci run."""
+    """REQ-010: an off-policy world draws no mutation from a check or --ci run."""
     bad = {"hasSponsorshipsEnabled": True, "issueCreationPolicy": "COLLABORATORS_ONLY"}
 
     def world(owner: str) -> FakeGitHub:
@@ -116,7 +116,7 @@ REFUSED = [
 def test_odd_graphql_documents_refused_without_apply(
     gs: Harness, document: str
 ) -> None:
-    """REQ-035: without writes, a document that could be a mutation isn't sent."""
+    """REQ-010: without writes, a document that could be a mutation isn't sent."""
     shim = gs.wire(lambda token: FakeGitHub())
     with pytest.raises(ValueError, match="refusing"):
         gh.make_api(TOKEN)("POST", "/graphql", {"query": document, "variables": {}})
@@ -134,7 +134,7 @@ def test_odd_graphql_documents_refused_without_apply(
     ],
 )
 def test_odd_graphql_bodies_refused_without_apply(gs: Harness, body: Any) -> None:
-    """REQ-035: a body with more than query and variables, or no query, isn't sent."""
+    """REQ-010: a body with more than query and variables, or no query, isn't sent."""
     shim = gs.wire(lambda token: FakeGitHub())
     with pytest.raises(ValueError, match="refusing"):
         gh.make_api(TOKEN)("POST", "/graphql", body)
@@ -146,14 +146,14 @@ def test_odd_graphql_bodies_refused_without_apply(gs: Harness, body: Any) -> Non
     ["{ a }", "query { a }", "query Q($x: String!) { a(x: $x) }", " ,\n# note\n{ a }"],
 )
 def test_plain_queries_allowed_without_apply(gs: Harness, document: str) -> None:
-    """REQ-035: a plain query (after ignored tokens) is sent by a check."""
+    """REQ-010: a plain query (after ignored tokens) is sent by a check."""
     shim = gs.wire(lambda token: FakeGitHub())
     gh.make_api(TOKEN)("POST", "/graphql", {"query": document, "variables": {}})
     assert len(shim.requests) == 1
 
 
 def test_mutation_sent_with_apply(gs: Harness) -> None:
-    """REQ-035: with writes allowed (--apply), a mutation goes through."""
+    """REQ-010: with writes allowed (--apply), a mutation goes through."""
     shim = gs.wire(lambda token: FakeGitHub())
     body = {
         "query": "mutation($input: UpdateRepositoryInput!) { updateRepository(input: $input) { repository { id } } }",  # noqa: E501
@@ -170,7 +170,7 @@ def test_mutation_sent_with_apply(gs: Harness) -> None:
 def test_graphql_visibility_variables_refused(
     gs: Harness, key: str, inside: bool
 ) -> None:
-    """REQ-034: GraphQL variables (or their input) with such a key are never sent."""
+    """REQ-035: GraphQL variables (or their input) with such a key are never sent."""
     shim = gs.wire(lambda token: FakeGitHub())
     extra = {key: False}
     variables = {"input": {"repositoryId": "R_x", **extra}} if inside else extra
@@ -318,7 +318,7 @@ def test_budget_write_error_fails_only_its_line(gs: Harness, method: str) -> Non
 
 
 def test_ci_membership_needs_personal_token(gs: Harness) -> None:
-    """REQ-021: --ci without the account's token prints a skip line for membership."""
+    """REQ-022: --ci without the account's token prints a skip line for membership."""
     make = gs.ci("acme tok-b")
     gs.mp.setenv("GITHUB_REPOSITORY", f"{ORG}/settings-ci")
     r = gs.run(["--ci"], make_api=make)

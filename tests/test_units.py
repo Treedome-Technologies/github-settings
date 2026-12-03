@@ -31,7 +31,7 @@ def http_error(status: int, body: bytes) -> urllib.error.HTTPError:
 
 
 def test_api_sends_json_and_parses_answers() -> None:
-    """REQ-029: requests go only to the GitHub API, with the token and JSON body."""
+    """REQ-030: requests go only to the GitHub API, with the token and JSON body."""
     api = github.make_api("tok", writes=True)
     with mock.patch("urllib.request.urlopen", return_value=Response(b'{"a": 1}')) as op:
         assert api("PATCH", "/repos/o/r", {"has_wiki": False}) == {"a": 1}
@@ -58,7 +58,7 @@ def test_api_errors_carry_status_and_message() -> None:
 
 @pytest.mark.parametrize("path", ["@evil.example/x", "x", ""])
 def test_api_refuses_paths_that_could_change_the_host(path: str) -> None:
-    """REQ-029: the token never goes anywhere but api.github.com."""
+    """REQ-030: the token never goes anywhere but api.github.com."""
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         github.make_api("tok")("GET", path)
     op.assert_not_called()
@@ -130,7 +130,7 @@ def test_hidden_org_membership_is_found() -> None:
 
 
 def test_token_is_asked_for_at_a_terminal() -> None:
-    """REQ-030: the token comes only from a hidden prompt, and can't be empty."""
+    """REQ-031: the token comes only from a hidden prompt, and can't be empty."""
     with (
         mock.patch("sys.stdin.isatty", return_value=True),
         mock.patch("getpass.getpass", return_value=" tok \n"),
@@ -168,7 +168,7 @@ def test_clean_run_returns_zero_and_entry_exits_with_it() -> None:
 def test_token_reaches_neither_log_nor_report(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """REQ-032, REQ-033: a full run leaves the token out of the log and report."""
+    """REQ-033, REQ-034: a full run leaves the token out of the log and report."""
     caplog.set_level(logging.DEBUG)
     token = "test-token-not-real"  # noqa: S105 (a stand-in, not a credential)
     report = tmp_path / "report.html"
@@ -187,7 +187,7 @@ def test_token_reaches_neither_log_nor_report(
 
 
 def test_redirects_are_followed_only_within_the_api() -> None:
-    """REQ-029: a redirect within api.github.com is followed; any other is refused."""
+    """REQ-030: a redirect within api.github.com is followed; any other is refused."""
     handler = github.SameHostRedirect()
     req = urllib.request.Request("https://api.github.com/a")
     req.add_header("Authorization", "Bearer x")
@@ -204,7 +204,7 @@ def test_redirects_are_followed_only_within_the_api() -> None:
 
 
 def test_closed_stdin_is_refused() -> None:
-    """REQ-031: a closed standard input counts as no terminal."""
+    """REQ-032: a closed standard input counts as no terminal."""
     with (
         mock.patch("sys.stdin.isatty", side_effect=ValueError("closed")),
         pytest.raises(SystemExit),
@@ -288,7 +288,7 @@ def test_a_step_whose_wanted_value_cant_be_read_fails_alone() -> None:
 
 
 def test_api_description_edge_shapes() -> None:
-    """REQ-023, REQ-025: odd description shapes give no fields instead of failing."""
+    """REQ-024, REQ-026: odd description shapes give no fields instead of failing."""
     from github_settings import apicheck
 
     spec: dict[str, Any] = {
@@ -300,7 +300,7 @@ def test_api_description_edge_shapes() -> None:
 
 
 def test_schema_size_budget_stops_a_huge_schema() -> None:
-    """REQ-024, REQ-025: a schema that fans out past the budget is refused."""
+    """REQ-025, REQ-026: a schema that fans out past the budget is refused."""
     from github_settings import apicheck
 
     wide: dict[str, Any] = {"allOf": [{"properties": {"a": {}}}] * 50}
@@ -331,7 +331,7 @@ def test_missing_rulesets_mean_no_extra_checks() -> None:
     ],
 )
 def test_read_only_api_sends_graphql_queries(document: str) -> None:
-    """REQ-035: a check may POST a GraphQL query, and nothing else, to /graphql."""
+    """REQ-010: a check may POST a GraphQL query, and nothing else, to /graphql."""
     api = github.make_api("tok")
     with mock.patch(
         "urllib.request.urlopen", return_value=Response(b'{"data": {"x": 1}}')
@@ -362,7 +362,7 @@ def test_read_only_api_sends_graphql_queries(document: str) -> None:
     ],
 )
 def test_read_only_api_refuses_anything_but_a_query(path: str, body: Any) -> None:
-    """REQ-035: without writes, no mutation, odd body or other path is sent."""
+    """REQ-010: without writes, no mutation, odd body or other path is sent."""
     api = github.make_api("tok")
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         api("POST", path, body)
@@ -370,7 +370,7 @@ def test_read_only_api_refuses_anything_but_a_query(path: str, body: Any) -> Non
 
 
 def test_graphql_mutations_only_with_writes() -> None:
-    """REQ-035: --apply may send a mutation; other methods never pass as a query."""
+    """REQ-010: --apply may send a mutation; other methods never pass as a query."""
     with pytest.raises(ValueError):
         github.make_api("tok")("PUT", "/graphql", {"query": "query { x }"})
     api = github.make_api("tok", writes=True)
@@ -390,7 +390,7 @@ def test_graphql_mutations_only_with_writes() -> None:
     ],
 )
 def test_graphql_bodies_pass_the_visibility_guard(variables: dict[str, Any]) -> None:
-    """REQ-034: visibility keys in GraphQL variables or their input are refused."""
+    """REQ-035: visibility keys in GraphQL variables or their input are refused."""
     api = github.make_api("tok", writes=True)
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         github.graphql(api, repos.REPO_MUTATION, variables)
