@@ -1,9 +1,9 @@
 """Requirement tests for GraphQL and the newly managed settings.
 
-REQ-016 (GraphQL only where REST can't), REQ-010 (no mutation without --apply),
-REQ-035 (visibility guard on GraphQL variables), and REQ-003/006/007/015/021 for
-the Sponsor button, Discussions, issue creation, org budgets, the push protection
-link and public org membership.
+REQ-016 and REQ-017 (GraphQL only where REST can't), REQ-010 (no mutation
+without --apply), REQ-035 (visibility guard on GraphQL variables), and
+REQ-003/006/007/015/021 for the Sponsor button, Discussions, issue creation, org
+budgets, the push protection link and public org membership.
 """
 
 import re
@@ -12,9 +12,11 @@ from typing import Any
 import pytest
 import wanted
 from conftest import TOKEN, Harness
-from fakegh import ME, ORG, FakeGitHub, read_only
+from fakegh import ME, ORG, FakeGitHub, is_mutation, read_only
 
+import github_settings.apicheck as apicheck
 import github_settings.github as gh
+from github_settings import repos
 from github_settings.github import ApiError
 
 BUDGETS = "/organizations/acme/settings/billing/budgets"
@@ -57,7 +59,7 @@ GRAPHQL_FIELDS = {
 def test_graphql_only_for_settings_rest_cannot_handle(
     gs: Harness, argv: list[str]
 ) -> None:
-    """REQ-016: GraphQL documents touch only issue creation, Sponsor and Discussions."""
+    """REQ-016, REQ-017: GraphQL touches only issue creation, Sponsor, Discussions."""
     fake = FakeGitHub()
     gs.run(argv, fake)
     bodies = [b for _, p, b in fake.writes() if p == "/graphql"]
@@ -69,6 +71,42 @@ def test_graphql_only_for_settings_rest_cannot_handle(
         assert set(given) <= {"repositoryId"} | GRAPHQL_FIELDS
     queries = [b["query"] for b in bodies if not re.search(r"\bmutation\b", b["query"])]
     assert not [q for q in queries if "hasDiscussionsEnabled" in q]  # read via REST
+
+
+REPO = "/repos/{owner}/{repo}"
+# The tool's GraphQL settings, and each one's possible names in the REST API.
+REST_NAMES = {
+    "issueCreationPolicy": {"issue_creation_policy"},
+    "hasSponsorshipsEnabled": {"has_sponsorships", "has_sponsorships_enabled"},
+    "hasDiscussionsEnabled": {"has_discussions"},
+}
+
+
+def test_graphql_reads_only_what_rest_cannot_read(gs: Harness) -> None:
+    """REQ-016: no setting a check reads through GraphQL is in REST's repo answer."""
+    fake = FakeGitHub()
+    gs.run([], fake)
+    queries = [b["query"] for _, p, b in fake.calls if p == "/graphql"]
+    assert queries and not [q for q in queries if is_mutation({"query": q})]
+    read = {f for f in REST_NAMES for q in queries if re.search(rf"\b{f}\b", q)}
+    assert read
+    rest = set(apicheck.read_snapshot()["fields"][REPO])
+    assert [(f, n) for f in read for n in REST_NAMES[f] if n in rest] == []
+
+
+@pytest.mark.xfail(
+    strict=True, raises=KeyError, reason="api_snapshot.json has no request bodies yet"
+)
+def test_graphql_changes_only_what_rest_cannot_change(gs: Harness) -> None:
+    """REQ-017: no setting --apply changes through GraphQL is in REST's repo PATCH."""
+    fake = FakeGitHub()
+    gs.run(["--apply"], fake)
+    changed = {k for _, _, b in fake.mutations() for k in b["variables"]["input"]}
+    changed.discard("repositoryId")
+    assert changed and changed <= set(REST_NAMES)
+    patch = set(apicheck.read_snapshot()["bodies"][f"PATCH {REPO}"])
+    assert "has_wiki" in patch
+    assert [(f, n) for f in changed for n in REST_NAMES[f] if n in patch] == []
 
 
 def test_discussions_read_through_rest(gs: Harness) -> None:
@@ -126,11 +164,11 @@ def test_odd_graphql_documents_refused_without_apply(
 @pytest.mark.parametrize(
     "body",
     [
-        {"query": "{ a }", "operationName": "x"},
-        {"query": "{ a }", "variables": {}, "extensions": {}},
+        {"query": repos.REPO_QUERY, "operationName": "x"},
+        {"query": repos.REPO_QUERY, "variables": {}, "extensions": {}},
         {"query": 5},
         {"variables": {}},
-        ["{ a }"],
+        [repos.REPO_QUERY],
     ],
 )
 def test_odd_graphql_bodies_refused_without_apply(gs: Harness, body: Any) -> None:
@@ -141,28 +179,76 @@ def test_odd_graphql_bodies_refused_without_apply(gs: Harness, body: Any) -> Non
     assert shim.requests == []
 
 
+QUERY = {"query": repos.REPO_QUERY, "variables": {"owner": "o", "name": "r"}}
+MUTATION = {
+    "query": repos.REPO_MUTATION,
+    "variables": {"input": {"repositoryId": "R_x", "hasSponsorshipsEnabled": False}},
+}
+
+
+def test_the_tools_query_sent_without_apply(gs: Harness) -> None:
+    """REQ-010: a check sends the tool's own GraphQL query."""
+    shim = gs.wire(lambda token: FakeGitHub())
+    gh.make_api(TOKEN)("POST", "/graphql", QUERY)
+    assert len(shim.requests) == 1
+
+
+def test_the_tools_mutation_refused_without_apply(gs: Harness) -> None:
+    """REQ-010: without writes, the tool's own mutation isn't sent."""
+    shim = gs.wire(lambda token: FakeGitHub())
+    with pytest.raises(ValueError, match="refusing"):
+        gh.make_api(TOKEN)("POST", "/graphql", MUTATION)
+    assert shim.requests == []
+
+
 @pytest.mark.parametrize(
     "document",
-    ["{ a }", "query { a }", "query Q($x: String!) { a(x: $x) }", " ,\n# note\n{ a }"],
+    [
+        "{ a }",
+        "query { a }",
+        "query Q($x: String!) { a(x: $x) }",
+        " ,\n# note\n{ a }",
+        repos.REPO_QUERY + " ",
+        "# note\n" + repos.REPO_QUERY,
+    ],
 )
-def test_plain_queries_allowed_without_apply(gs: Harness, document: str) -> None:
-    """REQ-010: a plain query (after ignored tokens) is sent by a check."""
+@pytest.mark.xfail(
+    strict=True, reason="the exact allowlist of GraphQL documents isn't in the code yet"
+)
+def test_other_queries_refused_without_apply(gs: Harness, document: str) -> None:
+    """REQ-010: without writes, a plain query that isn't the tool's own isn't sent."""
     shim = gs.wire(lambda token: FakeGitHub())
-    gh.make_api(TOKEN)("POST", "/graphql", {"query": document, "variables": {}})
-    assert len(shim.requests) == 1
+    with pytest.raises(ValueError, match="refusing"):
+        gh.make_api(TOKEN)("POST", "/graphql", {"query": document, "variables": {}})
+    assert shim.requests == []
 
 
 def test_mutation_sent_with_apply(gs: Harness) -> None:
-    """REQ-010: with writes allowed (--apply), a mutation goes through."""
+    """REQ-010: with writes allowed (--apply), the tool's mutation goes through."""
     shim = gs.wire(lambda token: FakeGitHub())
-    body = {
-        "query": "mutation($input: UpdateRepositoryInput!) { updateRepository(input: $input) { repository { id } } }",  # noqa: E501
-        "variables": {
-            "input": {"repositoryId": "R_x", "hasSponsorshipsEnabled": False}
-        },
-    }
-    gh.make_api(TOKEN, writes=True)("POST", "/graphql", body)
+    gh.make_api(TOKEN, writes=True)("POST", "/graphql", MUTATION)
     assert len(shim.requests) == 1
+
+
+@pytest.mark.parametrize("writes", [False, True])
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        pytest.param("/user", {"a": 1}, id="get-with-body"),
+        pytest.param("/repos/o/r", QUERY, id="get-with-query-body"),
+        pytest.param("/graphql", None, id="get-graphql"),
+        pytest.param("/graphql", QUERY, id="get-graphql-with-query"),
+        pytest.param("/graphql/x", None, id="get-graphql-subpath"),
+        pytest.param("/graphql?query=x", None, id="get-graphql-query-string"),
+    ],
+)
+@pytest.mark.xfail(strict=True, reason="GETs aren't checked for a body or /graphql yet")
+def test_odd_gets_refused(gs: Harness, writes: bool, path: str, body: Any) -> None:
+    """REQ-010: a GET with a body, or a GET to /graphql, isn't sent in either mode."""
+    shim = gs.wire(lambda token: FakeGitHub())
+    with pytest.raises(ValueError, match="refusing"):
+        gh.make_api(TOKEN, writes=writes)("GET", path, body)
+    assert shim.requests == []
 
 
 @pytest.mark.parametrize("key", ["private", "visibility", "archived"])
@@ -174,10 +260,7 @@ def test_graphql_visibility_variables_refused(
     shim = gs.wire(lambda token: FakeGitHub())
     extra = {key: False}
     variables = {"input": {"repositoryId": "R_x", **extra}} if inside else extra
-    body = {
-        "query": "mutation($input: UpdateRepositoryInput!) { x }",
-        "variables": variables,
-    }
+    body = {"query": repos.REPO_MUTATION, "variables": variables}
     with pytest.raises(ValueError, match=rf"refusing to send .*\b{key}\b"):
         gh.make_api(TOKEN, writes=True)("POST", "/graphql", body)
     assert shim.requests == []

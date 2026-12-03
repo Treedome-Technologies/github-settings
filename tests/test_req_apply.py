@@ -45,14 +45,17 @@ def test_check_of_set_up_world_sends_only_gets(gs: Harness) -> None:
     assert gs.writes == [False]
 
 
+PATH = "/repos/octo-user/pub/topics"  # a write REQ-035 allows with writes on
+
+
 @pytest.mark.parametrize("method", ["PUT", "PATCH", "POST", "DELETE"])
 def test_read_only_api_refuses_writes(gs: Harness, method: str) -> None:
     """REQ-010: make_api without writes=True refuses anything but GET, unsent."""
     shim = gs.wire(lambda token: FakeGitHub())
     with pytest.raises(ValueError, match="refusing"):
-        gh.make_api("tok")(method, "/repos/octo-user/pub", {"name": "x"})
+        gh.make_api("tok")(method, PATH, {"description": "x"})
     assert shim.requests == []
-    gh.make_api("tok", writes=True)(method, "/repos/octo-user/pub", {"name": "x"})
+    gh.make_api("tok", writes=True)(method, PATH, {"description": "x"})
     assert [r[1] for r in shim.requests] == [method]
 
 
@@ -126,6 +129,30 @@ def test_existing_rulesets_updated_by_name(gs: Harness) -> None:
     rs = sorted((m, p) for m, p, _ in fake.writes() if "/rulesets" in p)
     base = "/repos/octo-user/pub/rulesets"
     assert rs == [("PUT", f"{base}/7"), ("PUT", f"{base}/8")]
+
+
+@pytest.mark.parametrize("ids", [(7, 8), (8, 7)])
+def test_each_ruleset_put_carries_its_own_ruleset(
+    gs: Harness, ids: tuple[int, int]
+) -> None:
+    """REQ-014: each PUT to /rulesets/{id} carries the ruleset of that id's name."""
+    branch, tag = ids
+    rulesets = [
+        {"id": tag, "name": "tags", "target": "tag"},
+        {"id": branch, "name": "default-branch", "target": "branch"},
+    ]
+    fake = FakeGitHub(routes={r"^/repos/octo-user/pub/rulesets$": rulesets})
+    gs.run(["--apply", "octo-user/pub"], fake)
+    base = "/repos/octo-user/pub/rulesets"
+    puts = {
+        p: (b["name"], b["target"])
+        for m, p, b in fake.writes()
+        if m == "PUT" and p.startswith(f"{base}/")
+    }
+    assert puts == {
+        f"{base}/{branch}": ("default-branch", "branch"),
+        f"{base}/{tag}": ("tags", "tag"),
+    }
 
 
 def labelled(r: Run) -> dict[str, list[tuple[str, str, list[str]]]]:

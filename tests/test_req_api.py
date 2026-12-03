@@ -175,6 +175,78 @@ def test_update_api_snapshot_keeps_it_when_download_fails(gs: Harness) -> None:
     assert path.read_text() == "old"
 
 
+def with_body(method: str, category: str, schema: dict[str, Any]) -> dict[str, Any]:
+    """A write operation in a GitHub category whose JSON request body is schema."""
+    op = write(method, category)
+    op[method]["requestBody"] = {"content": {"application/json": {"schema": schema}}}
+    return op
+
+
+def body_spec(foo: list[str]) -> dict[str, Any]:
+    """spec() plus request bodies: PUT .../foo takes foo, by reference."""
+    found = spec()
+    found["paths"][f"{REPO}/foo"] = with_body(
+        "put", "repos", {"$ref": "#/components/schemas/foo"}
+    )
+    found["paths"]["/orgs/{org}/bar"] = with_body(
+        "patch", "orgs", {"type": "object", "properties": {"x": {}, "a": {}}}
+    )
+    found["paths"]["/orgs/{org}/baz"] = with_body(
+        "post", "orgs", {"type": "object", "properties": {"p": {}}}
+    ) | write("delete", "orgs")
+    found["paths"][f"{REPO}/nobody"] = write("put", "repos")
+    props = {f: {"type": "boolean"} for f in foo}
+    found["components"] = {"schemas": {"foo": {"type": "object", "properties": props}}}
+    return found
+
+
+@pytest.mark.xfail(
+    strict=True, raises=KeyError, reason="the snapshot has no request bodies yet"
+)
+def test_update_api_snapshot_writes_request_bodies(gs: Harness) -> None:
+    """REQ-025, REQ-026: the snapshot keeps each watched PUT/PATCH's body fields.
+
+    Under "bodies": "METHOD /path" to the sorted top-level body properties; a
+    watched PUT or PATCH without a body gets an empty list.
+    """
+    path = describe(gs, body_spec(["b", "c", "a"]))
+    assert gs.run(["--update-api-snapshot"]).rc == 0
+    assert json.loads(path.read_text())["bodies"] == {
+        f"PUT {REPO}/foo": ["a", "b", "c"],
+        f"PUT {REPO}/nobody": [],
+        "PATCH /orgs/{org}/bar": ["a", "x"],
+    }
+    assert gs.run(["--check-api"]).rc == 0
+
+
+@pytest.mark.parametrize(
+    ("foo", "changed"),
+    [
+        (["a", "b", "zz_new"], "zz_new"),
+        (["a"], "b"),
+    ],
+    ids=["added", "gone"],
+)
+@pytest.mark.xfail(
+    strict=True,
+    raises=KeyError,
+    reason="--check-api doesn't compare request bodies yet",
+)
+def test_check_api_fails_when_a_request_body_differs(
+    gs: Harness, foo: list[str], changed: str
+) -> None:
+    """REQ-025: a body field added to or gone from a watched PUT fails the check."""
+    path = describe(gs, body_spec(["a", "b"]))
+    assert gs.run(["--update-api-snapshot"]).rc == 0
+    assert json.loads(path.read_text())["bodies"][f"PUT {REPO}/foo"] == ["a", "b"]
+    describe(gs, body_spec(foo))
+    r = gs.run(["--check-api"])
+    fails = [t for m, t in api_lines(r) if m == "✘"]
+    assert [t for t in fails if re.search(rf"\b{changed}\b", t)], fails
+    assert [t for t in fails if f"{REPO}/foo" in t], fails
+    assert r.rc == 1
+
+
 @pytest.mark.parametrize(
     "argv",
     [

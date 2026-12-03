@@ -320,6 +320,18 @@ def test_missing_rulesets_mean_no_extra_checks() -> None:
     assert repos.current_extras(api, "/repos/o/r") == ([], 0)
 
 
+def test_read_only_api_sends_graphql_queries() -> None:
+    """REQ-010: a check may POST the tool's GraphQL query, and nothing else."""
+    api = github.make_api("tok")
+    with mock.patch(
+        "urllib.request.urlopen", return_value=Response(b'{"data": {"x": 1}}')
+    ) as op:
+        assert github.graphql(api, repos.REPO_QUERY, {"a": "b"}) == {"x": 1}
+    req = op.call_args.args[0]
+    assert req.full_url == "https://api.github.com/graphql"
+    assert json.loads(req.data) == {"query": repos.REPO_QUERY, "variables": {"a": "b"}}
+
+
 @pytest.mark.parametrize(
     "document",
     [
@@ -327,19 +339,19 @@ def test_missing_rulesets_mean_no_extra_checks() -> None:
         "{ viewer { login } }",
         "  # a comment\n , query($a: String!) { x }",
         "﻿query{x}",
-        repos.REPO_QUERY,
+        "﻿" + repos.REPO_QUERY,
     ],
 )
-def test_read_only_api_sends_graphql_queries(document: str) -> None:
-    """REQ-010: a check may POST a GraphQL query, and nothing else, to /graphql."""
-    api = github.make_api("tok")
-    with mock.patch(
-        "urllib.request.urlopen", return_value=Response(b'{"data": {"x": 1}}')
-    ) as op:
-        assert github.graphql(api, document, {"a": "b"}) == {"x": 1}
-    req = op.call_args.args[0]
-    assert req.full_url == "https://api.github.com/graphql"
-    assert json.loads(req.data) == {"query": document, "variables": {"a": "b"}}
+@pytest.mark.parametrize("writes", [False, True])
+@pytest.mark.xfail(
+    strict=True, reason="the exact allowlist of GraphQL documents isn't in the code yet"
+)
+def test_api_refuses_queries_but_the_tools_own(document: str, writes: bool) -> None:
+    """REQ-010, REQ-035: a plain query other than REPO_QUERY isn't sent."""
+    api = github.make_api("tok", writes=writes)
+    with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
+        github.graphql(api, document, {"a": "b"})
+    op.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -352,13 +364,14 @@ def test_read_only_api_sends_graphql_queries(document: str) -> None:
         ("/graphql", {"query": "#query\nmutation { x }"}),
         ("/graphql", {"query": "fragment F on X { y } query { ...F }"}),
         ("/graphql", {"query": "queryX { x }"}),
-        ("/graphql", {"query": "query { x }", "operationName": "M"}),
-        ("/graphql", {"query": "query { x }", "extensions": {}}),
+        ("/graphql", {"query": repos.REPO_QUERY, "operationName": "M"}),
+        ("/graphql", {"query": repos.REPO_QUERY, "extensions": {}}),
         ("/graphql", {"query": 1}),
         ("/graphql", None),
-        ("/graphql?x=1", {"query": "query { x }"}),
-        ("/graphql/x", {"query": "query { x }"}),
-        ("/repos/o/r", {"query": "query { x }"}),
+        ("/graphql", {"query": repos.REPO_MUTATION, "variables": {"input": {}}}),
+        ("/graphql?x=1", {"query": repos.REPO_QUERY}),
+        ("/graphql/x", {"query": repos.REPO_QUERY}),
+        ("/repos/o/r", {"query": repos.REPO_QUERY}),
     ],
 )
 def test_read_only_api_refuses_anything_but_a_query(path: str, body: Any) -> None:
@@ -372,7 +385,7 @@ def test_read_only_api_refuses_anything_but_a_query(path: str, body: Any) -> Non
 def test_graphql_mutations_only_with_writes() -> None:
     """REQ-010: --apply may send a mutation; other methods never pass as a query."""
     with pytest.raises(ValueError):
-        github.make_api("tok")("PUT", "/graphql", {"query": "query { x }"})
+        github.make_api("tok")("PUT", "/graphql", {"query": repos.REPO_QUERY})
     api = github.make_api("tok", writes=True)
     with mock.patch(
         "urllib.request.urlopen", return_value=Response(b'{"data": {}}')
@@ -398,8 +411,8 @@ def test_graphql_bodies_pass_the_visibility_guard(variables: dict[str, Any]) -> 
     with mock.patch(
         "urllib.request.urlopen", side_effect=lambda *a, **k: Response(b"")
     ):
-        api("POST", "/graphql", {"query": "query { x }", "variables": "x"})
-        api("POST", "/graphql", {"query": "query { x }", "variables": {"input": 1}})
+        api("POST", "/graphql", {"query": repos.REPO_QUERY, "variables": "x"})
+        api("POST", "/graphql", {"query": repos.REPO_QUERY, "variables": {"input": 1}})
 
 
 @pytest.mark.parametrize(
