@@ -200,9 +200,6 @@ def body_spec(foo: list[str]) -> dict[str, Any]:
     return found
 
 
-@pytest.mark.xfail(
-    strict=True, raises=KeyError, reason="the snapshot has no request bodies yet"
-)
 def test_update_api_snapshot_writes_request_bodies(gs: Harness) -> None:
     """REQ-025, REQ-026: the snapshot keeps each watched PUT/PATCH's body fields.
 
@@ -226,11 +223,6 @@ def test_update_api_snapshot_writes_request_bodies(gs: Harness) -> None:
         (["a"], "b"),
     ],
     ids=["added", "gone"],
-)
-@pytest.mark.xfail(
-    strict=True,
-    raises=KeyError,
-    reason="--check-api doesn't compare request bodies yet",
 )
 def test_check_api_fails_when_a_request_body_differs(
     gs: Harness, foo: list[str], changed: str

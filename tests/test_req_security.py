@@ -230,7 +230,6 @@ OTHER_DOCUMENTS = [
 
 
 @pytest.mark.parametrize("document", OTHER_DOCUMENTS)
-@pytest.mark.xfail(strict=True, reason=NOT_YET)
 def test_graphql_documents_but_the_tools_own_refused(
     gs: Harness, document: str
 ) -> None:
@@ -262,12 +261,7 @@ def test_the_tools_own_graphql_documents_sent(gs: Harness) -> None:
 @pytest.mark.parametrize(
     "field",
     [
-        pytest.param(
-            f,
-            marks=pytest.mark.xfail(
-                strict=True, reason="updateRepository input isn't limited yet"
-            ),
-        )
+        pytest.param(f)
         for f in ("name", "template", "homepageUrl", "hasWikiEnabled", "description")
     ]
     + ["visibility"],
@@ -283,7 +277,6 @@ def test_update_repository_input_only_id_and_graphql_settings(
 @pytest.mark.parametrize(
     "path", ["/repos/octo-user/pub", "/repos/acme/orgpub", "/repos/octo-user/pub?x=1"]
 )
-@pytest.mark.xfail(strict=True, reason="the rename guard isn't in the code yet")
 def test_repo_rename_refused(gs: Harness, path: str) -> None:
     """REQ-035: a repo's PATCH body with name (a rename) is refused."""
     refused_with_writes(gs, "PATCH", path, {"name": "renamed", "has_wiki": False})
@@ -314,7 +307,6 @@ def test_name_allowed_where_it_renames_nothing(
         "/repos/octo-user/pub?x=1",
     ],
 )
-@pytest.mark.xfail(strict=True, reason="the delete guard isn't in the code yet")
 def test_delete_of_a_repo_or_org_refused(gs: Harness, path: str) -> None:
     """REQ-035: a DELETE of a repo or an org itself is refused."""
     refused_with_writes(gs, "DELETE", path)
@@ -344,7 +336,6 @@ def test_delete_that_turns_a_setting_off_sent(gs: Harness, path: str) -> None:
         "/repos/octo-user/pub/transfer?x=1",
     ],
 )
-@pytest.mark.xfail(strict=True, reason="the transfer guard isn't in the code yet")
 def test_transfer_paths_refused(gs: Harness, method: str, path: str) -> None:
     """REQ-035: any path with a /transfer segment is refused."""
     refused_with_writes(gs, method, path, {"new_owner": "someone"})

@@ -94,9 +94,6 @@ def test_graphql_reads_only_what_rest_cannot_read(gs: Harness) -> None:
     assert [(f, n) for f in read for n in REST_NAMES[f] if n in rest] == []
 
 
-@pytest.mark.xfail(
-    strict=True, raises=KeyError, reason="api_snapshot.json has no request bodies yet"
-)
 def test_graphql_changes_only_what_rest_cannot_change(gs: Harness) -> None:
     """REQ-017: no setting --apply changes through GraphQL is in REST's repo PATCH."""
     fake = FakeGitHub()
@@ -212,9 +209,6 @@ def test_the_tools_mutation_refused_without_apply(gs: Harness) -> None:
         "# note\n" + repos.REPO_QUERY,
     ],
 )
-@pytest.mark.xfail(
-    strict=True, reason="the exact allowlist of GraphQL documents isn't in the code yet"
-)
 def test_other_queries_refused_without_apply(gs: Harness, document: str) -> None:
     """REQ-010: without writes, a plain query that isn't the tool's own isn't sent."""
     shim = gs.wire(lambda token: FakeGitHub())
@@ -242,7 +236,6 @@ def test_mutation_sent_with_apply(gs: Harness) -> None:
         pytest.param("/graphql?query=x", None, id="get-graphql-query-string"),
     ],
 )
-@pytest.mark.xfail(strict=True, reason="GETs aren't checked for a body or /graphql yet")
 def test_odd_gets_refused(gs: Harness, writes: bool, path: str, body: Any) -> None:
     """REQ-010: a GET with a body, or a GET to /graphql, isn't sent in either mode."""
     shim = gs.wire(lambda token: FakeGitHub())

@@ -14,7 +14,7 @@ A command-line tool: `cli` loads and validates the policy file, asks for the tok
 | `src/github_settings/account.py` | Account checks |
 | `src/github_settings/github.py` | API calls with the host, read-only and visibility guards, the GraphQL helper, comparison helpers, checklist output, report writer |
 | `src/github_settings/apicheck.py` | Downloads GitHub's REST API description, builds and compares the API snapshot, records unknown answer fields |
-| `src/github_settings/api_snapshot.json` | The API snapshot: answer fields per GET template, watched write endpoints |
+| `src/github_settings/api_snapshot.json` | The API snapshot: answer fields per GET template, watched write endpoints, request-body fields per watched PUT and PATCH |
 | `src/github_settings/report_template.html` | The self-contained report page |
 | `github-settings` | Runs the package from a checkout |
 | `action.yml` | The daily check as a composite action: `--ci` with the caller's tokens and policy, then `--check-api` with no token, then uploads the report; called from a scheduled workflow in the user's private repo |
@@ -55,7 +55,7 @@ A command-line tool: `cli` loads and validates the policy file, asks for the tok
 - **Required checks** are the policy's `required_checks` plus the repo's own jobs from its `ci_workflow`'s latest run (else its ruleset), pinned to the GitHub Actions app (`integration_id` 15368); jobs under `ignored_check_prefixes` never count.
 - **GitHub Free:** rulesets, secret scanning, CodeQL, private vulnerability reporting, the actions allowlist and fork-PR approval apply to public repos only, whatever the policy says.
 - **`diff()` compares only the keys the tool sets**, and lists without order.
-- **GraphQL only where REST can't** (REQ-016): who can create issues and the Sponsor button (read and set), and Discussions (set; read from the REST repo answer, whose `node_id` the mutation uses). One query per repo reads both GraphQL-only fields; `updateRepository` sets each. The read-only guard parses the document rather than trusting the caller, refusing anything unclear.
+- **GraphQL only where REST can't** (REQ-016): who can create issues and the Sponsor button (read and set), and Discussions (set; read from the REST repo answer, whose `node_id` the mutation uses). One query per repo reads both GraphQL-only fields; `updateRepository` sets each. The API guard sends only these two fixed documents, matched exactly, rather than parsing what the caller sends.
 - **Org budgets matched by product:** each product's org-wide `ProductPricing` budget is updated in place, or created when missing, so a re-run adds no duplicates.
 - **Your public org membership is an org line**, read with the org app in the daily run too.
 - **Forks and archived repos** are covered like every repo unless `skip_forks` / `skip_archived` leave them out; an archived repo is read-only, so `--apply` only checks it.

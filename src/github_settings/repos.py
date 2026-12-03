@@ -13,6 +13,15 @@ from typing import Any
 from urllib.parse import quote
 
 from github_settings import policy
+
+# The tool's GraphQL documents, which the API guard allows exactly, live in
+# github.py; re-exported here, where the repo steps use them.
+from github_settings.github import (
+    REPO_MUTATION as REPO_MUTATION,
+)
+from github_settings.github import (
+    REPO_QUERY as REPO_QUERY,
+)
 from github_settings.github import (
     RUN,
     Api,
@@ -146,19 +155,6 @@ WORKFLOWS_LABEL = (
     "workflows call only shared workflows and allowed_workflow_actions; "
     "ci_workflow calls ci_calls"
 )
-
-# Fixed GraphQL documents for the repo settings the REST API can't read or
-# change; every value goes in the variables, never into the text.
-REPO_QUERY = """
-query($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) { issueCreationPolicy hasSponsorshipsEnabled }
-}
-"""
-REPO_MUTATION = """
-mutation($input: UpdateRepositoryInput!) {
-  updateRepository(input: $input) { repository { id } }
-}
-"""
 
 # A workflow line's `uses:` target.
 USES = re.compile(r"""^\s*(?:-\s*)?uses:\s*['"]?([^'"\s#]+)""", re.MULTILINE)

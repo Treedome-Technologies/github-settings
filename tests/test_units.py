@@ -343,9 +343,6 @@ def test_read_only_api_sends_graphql_queries() -> None:
     ],
 )
 @pytest.mark.parametrize("writes", [False, True])
-@pytest.mark.xfail(
-    strict=True, reason="the exact allowlist of GraphQL documents isn't in the code yet"
-)
 def test_api_refuses_queries_but_the_tools_own(document: str, writes: bool) -> None:
     """REQ-010, REQ-035: a plain query other than REPO_QUERY isn't sent."""
     api = github.make_api("tok", writes=writes)
