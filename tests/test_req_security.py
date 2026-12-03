@@ -362,13 +362,20 @@ NARROW = "the transfer guard still refuses any path with a transfer segment"
         ("POST", "/repos/octo-user/pub/transfer/x"),
     ],
 )
-@pytest.mark.xfail(strict=True, reason=NARROW)
 def test_other_paths_named_transfer_sent(gs: Harness, method: str, path: str) -> None:
-    """REQ-035: a path that only has a segment named transfer isn't a transfer."""
-    sent_with_writes(gs, method, path)
+    """REQ-035: a path that only has a segment named transfer isn't a transfer.
+
+    The fake knows no repo named transfer and answers 404; what matters is
+    that the request went out.
+    """
+    shim = gs.wire(lambda token: FakeGitHub())
+    with contextlib.suppress(gh.ApiError):
+        gh.make_api(TOKEN, writes=True)(method, path)
+    assert [(m, u) for u, m, _, _ in shim.requests] == [
+        (method, f"https://api.github.com{path}")
+    ]
 
 
-@pytest.mark.xfail(strict=True, reason=NARROW)
 def test_check_of_things_named_transfer_completes(gs: Harness) -> None:
     """REQ-001, REQ-015: an environment and a branch named transfer are checked."""
     envs = {"total_count": 1, "environments": [{"id": 1, "name": "transfer"}]}
@@ -395,12 +402,7 @@ def test_check_of_things_named_transfer_completes(gs: Harness) -> None:
     "writes",
     [
         False,
-        pytest.param(
-            True,
-            marks=pytest.mark.xfail(
-                strict=True, reason="with writes on, other methods are still sent"
-            ),
-        ),
+        pytest.param(True),
     ],
 )
 @pytest.mark.parametrize(
@@ -424,9 +426,6 @@ def test_only_the_five_methods_sent(gs: Harness, writes: bool, method: str) -> N
         ("DELETE", "/organizations/456", None),
         ("DELETE", "/organizations/acme", None),
     ],
-)
-@pytest.mark.xfail(
-    strict=True, reason="/repositories and /organizations aliases aren't guarded yet"
 )
 def test_repo_and_org_aliases_guarded(
     gs: Harness, method: str, path: str, body: object
