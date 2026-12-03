@@ -62,7 +62,7 @@ Watched: the answer fields of the `API_READS` endpoints, and the PUT, PATCH and 
 | ID | Requirement | Notes |
 |---|---|---|
 | REQ-024 | The tool SHALL fail any field in an answer from a watched endpoint that is neither in the API snapshot nor in `API_EXTRA_FIELDS`. | The snapshot is built from GitHub's published REST API description |
-| REQ-025 | The daily check SHALL fail when GitHub's published REST API description differs from the API snapshot in any watched endpoint or field. | |
+| REQ-025 | The daily check SHALL fail when GitHub's published REST API description differs from the API snapshot in any watched endpoint, answer field or request-body field. | The request-body fields are the top-level keys each watched PUT and PATCH endpoint accepts |
 | REQ-026 | The tool SHALL rebuild the API snapshot from GitHub's published REST API description on request. | |
 
 ### 2.5 Policy
@@ -84,7 +84,7 @@ Watched: the answer fields of the `API_READS` endpoints, and the PUT, PATCH and 
 | REQ-032 | Outside `--ci`, a run that needs a token SHALL refuse to start unless standard input is a terminal. | |
 | REQ-033 | The tool SHALL NOT log any token. | |
 | REQ-034 | The tool SHALL NOT write any token to disk. | |
-| REQ-035 | The tool SHALL NOT change any repo's visibility or archive state, and SHALL NOT rename, transfer or delete anything. | Done by hand only. Turning a setting off with a DELETE request (e.g. Dependabot security updates) isn't deleting anything. Enforced by refusing visibility keys in any request body or GraphQL variables, and any GraphQL document but the tool's own |
+| REQ-035 | The tool SHALL NOT change any repo's visibility or archive state, and SHALL NOT rename, transfer or delete anything. | Done by hand only. Turning a setting off with a DELETE request (e.g. Dependabot security updates) isn't deleting anything. Enforced by refusing: `private`, `visibility` and `archived` in any request body or GraphQL variables; `name` in a repo's PATCH body; in `updateRepository`, any input but the repo's ID and the settings REQ-017 allows; any GraphQL document but the tool's own; a DELETE of a repo or org itself; and any `/transfer` path |
 | REQ-036 | The report and the run summary SHALL show text from GitHub literally, never as HTML, Markdown or script. | Text from GitHub can come from other people; as markup it could run script or fake a pass |
 
 ### 3.2 Privacy
