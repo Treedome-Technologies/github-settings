@@ -199,7 +199,6 @@ def sent_with_writes(gs: Harness, method: str, path: str, body: object = None) -
     ]
 
 
-NOT_YET = "the exact allowlist of GraphQL documents isn't in the code yet"
 OTHER_DOCUMENTS = [
     pytest.param(
         'mutation { archiveRepository(input: {repositoryId: "R_x"}) '
