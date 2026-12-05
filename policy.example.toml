@@ -34,6 +34,7 @@ allowed_repo_invitations = []     # OWNER/REPO invitations waiting for you
 allowed_blocked_users = []        # logins (needs the user token scope)
 allowed_codespaces_secrets = []   # names (needs the codespace token scope)
 allowed_secret_gists = []         # gist IDs (needs the gist token scope)
+allowed_space_collaborators = []  # Copilot Spaces, "SPACE: ACTOR"
 # Preferences.
 allowed_pinned_items = []         # OWNER/REPO or gist IDs
 allowed_social_accounts = []      # URLs
@@ -88,6 +89,7 @@ allowed_property_apps = []          # app slugs that may set custom property val
 allowed_domains = []                # verified or approved domains
 allowed_ip_entries = []             # IP allow list entry names
 allowed_dependabot_repos = []       # private repos Dependabot may read
+allowed_space_collaborators = []    # Copilot Spaces, "SPACE: ACTOR"
 # Preferences.
 allowed_custom_properties = []      # custom property names
 allowed_issue_types = []            # names
@@ -218,6 +220,12 @@ seat_management_setting = "disabled"
 
 [org.copilot_code_review]  # Copilot Business
 state = "disabled"
+runner_type = "standard"
+allow_repository_customization = false
+
+# Preference: Copilot code review's default effort ("" for GitHub's default).
+[org.copilot_review]
+effort = ""
 
 # Readable member-privilege preferences.
 [org.privilege_preferences]

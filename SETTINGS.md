@@ -91,11 +91,12 @@ Applies to: every repo of that kind, forks and archived repos included (archived
 | Org | code security configuration | managed | org | The org's own code security configuration (`org.code_security_configuration`): created when missing, its fields kept as the policy says, enforced so repos can't override it, and made the default for new repos. Every org repo is attached to it (see the repo row). | Free; private repos: Secret Protection or Code Security for its paid features |
 | Org | push protection resource link | managed | org | A custom help link on push protection's block message (`org.push_protection_custom_link`); when it's off, a leftover URL fails the check and is cleared by hand (Settings → Advanced Security → Global settings). | Free |
 | Org | AI Scan | managed | org | Whether GitHub's AI scan runs on the org's repos (`org.ai_scan`). | Free on public repos |
-| Org | custom secret patterns: only allowed_secret_patterns | reported | org | Secret scanning patterns of the org's own, and the org's settings for GitHub's patterns. | Secret Protection |
+| Org | custom secret patterns: only allowed_secret_patterns | reported | org | Secret scanning patterns of the org's own, and overrides of how GitHub's and the org's patterns behave, by name. | Secret Protection |
 | Org | Dependabot repository access | managed | org | Which of the org's repos Dependabot may read to update dependencies: the default level (`org.dependabot_repository_access`) and only the private repos in `org.allowed_dependabot_repos`. | Free |
 | Org | Copilot cloud agent repository access | managed | org | Which repos Copilot's coding agent may work in (`org.copilot_cloud_agent_repos`). | Free |
 | Org | Copilot policies (change by hand: Settings → Copilot → Policies) | reported | org | Copilot suggestions matching public code, chat in the IDE and on github.com, the CLI and who manages seats (`org.copilot_policies`). | Free |
-| Org | Copilot code review policy | managed | org | Whether members may use Copilot code review (`org.copilot_code_review`). | Copilot Business |
+| Org | Copilot code review policy | managed | org | Whether members may use Copilot code review, and the runner it uses: GitHub-hosted or labeled, and whether repos may change it (`org.copilot_code_review`). | Copilot Business |
+| Org | Copilot code review default effort | preference | org | How thoroughly Copilot reviews by default (`org.copilot_review.effort`; "" for GitHub's default). | Copilot Business |
 | Org | Copilot content exclusion: only allowed_content_exclusions | reported | org | Files Copilot is told to ignore. | Copilot Business |
 | Org | org rulesets: only allowed_org_rulesets | reported | org | Rulesets set on the whole org, which add rules to every repo they target. | Team |
 | Org | owners: only you and allowed_owners | reported | org | Who can administer the org. | Free |
@@ -131,6 +132,7 @@ Applies to: every repo of that kind, forks and archived repos included (archived
 | Org | IP allow lists: off, or only allowed_ip_entries | reported | org | Whether only listed addresses may reach the org, for people and for installed apps. Read through GraphQL. | Enterprise Cloud |
 | Org | email notification restriction | reported | org | Whether the org's notifications go only to verified domains (`org.notification_restriction`). Read through GraphQL. | Enterprise Cloud |
 | Org | SAML single sign-on | reported | org | Whether members log in through an outside identity provider (`org.saml`). Read through GraphQL. | Enterprise Cloud |
+| Org | Copilot Spaces collaborators: only allowed_space_collaborators | reported | org | People and teams who can see or edit the org's Copilot Spaces, as "SPACE: ACTOR". | Free |
 | Org | profile (Settings → General) | preference | org | Profile fields that must be set, and that must be empty (`org.profile_filled`, `org.profile_empty`). | Free |
 | Org | member privilege preferences (Settings → Member privileges) | preference | org | Whether comments show full names, and whether readers can start discussions (`org.privilege_preferences`). | Free |
 | Org | issue types and fields: only allowed_issue_types and allowed_issue_fields | preference | org | The kinds of issues, and the extra fields on them, the org's repos offer. | Free |
@@ -148,6 +150,7 @@ Applies to: every repo of that kind, forks and archived repos included (archived
 | Personal | blocked users: only allowed_blocked_users | reported | account | Users you blocked. Reading the list needs the `user` token scope; the daily app run skips it. | Free |
 | Personal | temporary interaction limits: only allowed_interaction_limits | reported | account | An account-wide temporary interaction limit. | Free |
 | Personal | Codespaces secrets: only allowed_codespaces_secrets | reported | account | Your Codespaces secret names (never values). Needs the `codespace` token scope; the daily app run skips it. | Free |
+| Personal | Copilot Spaces collaborators: only allowed_space_collaborators | reported | account | People and teams who can see or edit your Copilot Spaces, as "SPACE: ACTOR". | Free |
 | Personal | packages: only allowed_packages | reported | account | Your packages, each with its own visibility. | Free |
 | Personal | public gists: only allowed_public_gists | reported | account | Gists published to everyone. | Free |
 | Personal | secret gists: only allowed_secret_gists | reported | account | Unlisted gists anyone with the link can read. Needs the `gist` token scope; the daily app run skips it. | Free |
@@ -250,4 +253,4 @@ Neither GitHub's REST nor its GraphQL API can read these, so the tool doesn't pr
 Covered like every repo, unless the policy's `skip_forks` or `skip_archived` leaves them out (one line each). An archived repo is never changed: `--apply` only checks it, since GitHub refuses changes.
 
 ## Not settings
-Actions on things rather than settings: change visibility (never done by the tool), archive, transfer, rename, delete, export account data, change username. Content rather than settings: issues, pull requests, runs, alerts, Copilot Spaces and metrics, and files in the repo (issue templates, CODEOWNERS, security policy, funding links). Another level's setting seen from a repo, such as the org secrets a repo can use, is checked at its own level.
+Actions on things rather than settings: change visibility (never done by the tool), archive, transfer, rename, delete, export account data, change username. Content rather than settings: issues, pull requests, runs, alerts, Copilot Spaces' contents and metrics, and files in the repo (issue templates, CODEOWNERS, security policy, funding links). Another level's setting seen from a repo, such as the org secrets a repo can use, is checked at its own level.
