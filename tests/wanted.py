@@ -25,6 +25,12 @@ POLICY_FILE.write_text(TEST_POLICY, encoding="utf-8")
 policy.load(POLICY_FILE)
 
 
+def POLICY() -> dict[str, Any]:
+    """The loaded policy."""
+    found: dict[str, Any] = policy.POLICY
+    return found
+
+
 def repo(is_public: bool = True, is_org: bool = False, name: str = "") -> Any:
     """The [repo] values as they apply to a kind of repo."""
     return policy.for_repo(name, is_public, is_org)
@@ -46,6 +52,21 @@ def ORG_PUSH_LINK() -> dict[str, Any]:
     """The org's push protection resource link setting."""
     link = policy.POLICY["org"]["push_protection_custom_link"]
     return {"secret_scanning_push_protection_custom_link_enabled": link}
+
+
+def CODE_SECURITY_FIELDS() -> dict[str, Any]:
+    """The org's code security configuration, as its API fields."""
+    found = dict(policy.POLICY["org"]["code_security_configuration"])
+    del found["default_for_new_repos"]
+    return found
+
+
+def CODE_SECURITY_DEFAULT_FOR() -> str:
+    """Which new repos get the org's code security configuration."""
+    found: str = policy.POLICY["org"]["code_security_configuration"][
+        "default_for_new_repos"
+    ]
+    return found
 
 
 def WORKFLOW_PERMISSIONS() -> dict[str, Any]:
@@ -132,9 +153,3 @@ def ALLOWED_SSH_KEYS() -> list[str]:
     """The allowlisted SSH key titles."""
     found: list[str] = policy.POLICY["account"]["allowed_ssh_keys"]
     return found
-
-
-def BY_HAND(area: str) -> list[tuple[str, str]]:
-    """An area's ("page → setting", wanted value) by-hand and preference rows."""
-    pol = policy.POLICY[area]
-    return [*pol["by_hand"].items(), *pol["preferences"].items()]

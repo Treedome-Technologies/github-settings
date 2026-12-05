@@ -1,14 +1,20 @@
 """A fake GitHub for the requirement tests.
 
 FakeGitHub answers api(method, path, body) calls and records them. Unrouted
-reads answer "nothing configured". Shim lets the real make_api run against it.
+reads answer "nothing configured", or, for the settings the rescope added
+(REQ-004), GitHub's real answer shape holding the example policy's values.
+The org's code security configuration (REQ-018 to REQ-020) is kept between
+calls. GraphQL queries are answered field by field, whatever their shape.
+Shim lets the real make_api run against it.
 """
 
+import copy
 import io
 import json
 import re
 import urllib.error
 import urllib.request
+import zlib
 from collections.abc import Callable
 from typing import Any
 
@@ -60,12 +66,18 @@ def read_only(requests: list[tuple[str, str, dict[str, str], bytes | None]]) -> 
     return True
 
 
+def repo_id(full: str) -> int:
+    """A repo's numeric id, stable for its name."""
+    return zlib.crc32(full.encode()) % 10**8 + 1000
+
+
 def repo(
     full: str, private: bool = False, fork: bool = False, archived: bool = False
 ) -> dict[str, Any]:
     """One repo object as GitHub lists it."""
     owner, name = full.split("/")
     return {
+        "id": repo_id(full),
         "full_name": full,
         "name": name,
         "node_id": f"R_{full}",
@@ -107,6 +119,438 @@ def all_names() -> set[str]:
     return {ME, ORG} | {r["full_name"] for rs in default_repos().values() for r in rs}
 
 
+# The org's code security configuration (REQ-018 to REQ-020) --------------------
+
+GLOBAL_CONFIG_ID = 17  # GitHub's own "GitHub recommended" configuration
+CONFIG_ID = 21  # the org's own configuration, in the default world
+CONFIGS = rf"^/orgs/{ORG}/code-security/configurations"
+
+
+def config(
+    config_id: int, fields: dict[str, Any], target: str = "organization"
+) -> dict[str, Any]:
+    """A code security configuration as GitHub answers it."""
+    return {
+        "id": config_id,
+        "target_type": target,
+        "dependency_graph_autosubmit_action_options": {"labeled_runners": False},
+        "code_scanning_default_setup_options": {
+            "runner_type": "not_set",
+            "runner_label": None,
+        },
+        "code_scanning_delegated_alert_dismissal": "not_set",
+        "dependabot_delegated_alert_dismissal": "not_set",
+        "secret_scanning_delegated_bypass": "disabled",
+        "secret_scanning_delegated_alert_dismissal": "not_set",
+        "enforcement": "enforced",
+        **fields,
+        "url": f"https://api.github.com/orgs/{ORG}/code-security/configurations/"
+        f"{config_id}",
+        "html_url": f"https://github.com/organizations/{ORG}/settings/"
+        f"security_products/configurations/{config_id}/edit",
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+    }
+
+
+def global_config() -> dict[str, Any]:
+    """GitHub's own configuration, which every org has."""
+    fields = {
+        "name": "GitHub recommended",
+        "description": "Suggested settings for Dependabot, secret scanning, "
+        "and code scanning.",
+        "advanced_security": "enabled",
+        "dependency_graph": "enabled",
+        "dependency_graph_autosubmit_action": "not_set",
+        "dependabot_alerts": "enabled",
+        "dependabot_security_updates": "not_set",
+        "code_scanning_default_setup": "enabled",
+        "secret_scanning": "enabled",
+        "secret_scanning_push_protection": "enabled",
+        "secret_scanning_non_provider_patterns": "enabled",
+        "secret_scanning_generic_secrets": "disabled",
+        "secret_scanning_validity_checks": "enabled",
+        "private_vulnerability_reporting": "enabled",
+    }
+    return config(GLOBAL_CONFIG_ID, fields, target="global")
+
+
+def policy_config(changes: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The policy's configuration as GitHub answers it once created, but changes."""
+    return config(CONFIG_ID, {**wanted.CODE_SECURITY_FIELDS(), **(changes or {})})
+
+
+# Default answers for the settings the rescope added (REQ-004) -----------------
+
+REPO_PATH = r"^/repos/[^/]+/[^/]+"
+ORG_PATH = r"^/orgs/[^/]+"
+Answer = Callable[["FakeGitHub", str], Any]
+
+
+def refuse(status: int, message: str) -> Answer:
+    """An answer that refuses as GitHub does."""
+
+    def answer(fake: FakeGitHub, path: str) -> Any:
+        raise ApiError(status, message)
+
+    return answer
+
+
+def const(value: Any) -> Answer:
+    """An answer that is always a copy of value."""
+    return lambda fake, path: copy.deepcopy(value)
+
+
+def personal(path: str) -> bool:
+    """Whether a /repos/ path is a personal repo's."""
+    return path.startswith(f"/repos/{ME}/")
+
+
+def public(fake: FakeGitHub, path: str) -> bool:
+    """Whether a /repos/ path is a public repo's (unknown repos count as public)."""
+    full = "/".join(path.split("/")[2:4])
+    for r in (r for rs in fake.repos.values() for r in rs):
+        if r["full_name"] == full:
+            return not r["private"]
+    return True
+
+
+def public_only(value: Any) -> Answer:
+    """A pull request creation cap answer: public repos only, else GitHub's 405."""
+
+    def answer(fake: FakeGitHub, path: str) -> Any:
+        if public(fake, path):
+            return copy.deepcopy(value)
+        raise ApiError(405, "Server Error")
+
+    return answer
+
+
+def org_level(key: str) -> Answer:
+    """A repo's view of org secrets or variables: 422 on a personal repo."""
+
+    def answer(fake: FakeGitHub, path: str) -> Any:
+        if personal(path):
+            raise ApiError(422, "Validation Failed")
+        return {"total_count": 0, key: []}
+
+    return answer
+
+
+def code_quality(state: str) -> Answer:
+    """Code quality: not available on personal repos (GitHub's 404)."""
+
+    def answer(fake: FakeGitHub, path: str) -> Any:
+        if personal(path):
+            raise ApiError(404, "Code quality is not available for this repository.")
+        return {
+            "state": state,
+            "languages": [],
+            "updated_at": None,
+            "schedule": None,
+            "runner_type": "standard",
+            "runner_label": None,
+            "ai_findings_option": "disabled",
+        }
+
+    return answer
+
+
+def no_oidc_template(fake: FakeGitHub, path: str) -> Any:
+    """An org's OIDC claim: GitHub's 404 meaning the default template."""
+    org = path.split("/")[2]
+    raise ApiError(
+        404,
+        f"No Actions OIDC custom sub claim template found for the organization {org}",
+    )
+
+
+DEFAULT_RUNNER_GROUP = {
+    "id": 1,
+    "name": "Default",
+    "visibility": "all",
+    "allows_public_repositories": False,
+    "default": True,
+    "workflow_restrictions_read_only": False,
+    "restricted_to_workflows": False,
+    "selected_workflows": [],
+    "inherited": False,
+}
+SEATS = {
+    "total": 0,
+    "added_this_cycle": 0,
+    "pending_invitation": 0,
+    "pending_cancellation": 0,
+    "active_this_cycle": 0,
+    "inactive_this_cycle": 0,
+}
+
+
+def defaults_table() -> list[tuple[str, Answer]]:
+    """(path regex, answer) for each new endpoint, at the example policy's values."""
+    pol = wanted.POLICY()
+    rp, op = pol["repo"], pol["org"]
+    agent = dict(rp["copilot_cloud_agent"])
+    agent["mcp_configuration"] = {} if agent.pop("allow_mcp_configuration") else None
+    review = op["copilot_code_review"]["state"]
+    r, o = REPO_PATH, ORG_PATH
+    days = "max_cache_retention_days"
+    size = "max_cache_size_gb"
+    cache = rp["actions_cache"]
+    runner = {**rp["dependabot_runner"], "runner_labels": [], "runner_group": None}
+    access = {**op["dependabot_repository_access"], "accessible_repositories": []}
+    return [
+        # Repos
+        (rf"{r}/actions/cache/retention-limit$", const({days: cache[days]})),
+        (rf"{r}/actions/cache/storage-limit$", const({size: cache[size]})),
+        (rf"{r}/actions/policies$", const({"total_count": 0, "policies": []})),
+        (rf"{r}/\w+/organization-secrets$", org_level("secrets")),
+        (rf"{r}/\w+/organization-variables$", org_level("variables")),
+        (rf"{r}/code-scanning/ai-scan$", const(rp["ai_scan"])),
+        (
+            rf"{r}/copilot/code-review/settings$",
+            const(
+                {
+                    "review_effort": {"configured": None, "effective": "medium"},
+                    "available_review_efforts": ["low", "medium", "high", "max"],
+                    **rp["copilot_review_preferences"],
+                    **rp["copilot_review_access"],
+                }
+            ),
+        ),
+        (rf"{r}/copilot/cloud-agent/configuration$", const(agent)),
+        (rf"{r}/code-quality/setup$", code_quality(rp["code_quality"]["state"])),
+        (rf"{r}/dependabot/runner-settings$", const(runner)),
+        (rf"{r}/secret-scanning/custom-patterns$", const([])),
+        (
+            rf"{r}/interaction-limits/pulls/creation-cap$",
+            public_only(rp["pr_creation_cap"]),
+        ),
+        (rf"{r}/interaction-limits/pulls/bypass-list$", public_only([])),
+        (
+            rf"{r}/actions/oidc/customization/sub$",
+            const(
+                {
+                    "use_default": rp["oidc_default_subject"],
+                    "use_immutable_subject": rp["oidc_immutable_subject"],
+                    "sub_claim_prefix": "repo",
+                }
+            ),
+        ),
+        (rf"{r}/topics$", const({"names": []})),
+        (rf"{r}/properties/values$", const([])),
+        (
+            rf"{r}/environments/[^/]+/deployment-branch-policies$",
+            const({"total_count": 0, "branch_policies": []}),
+        ),
+        (
+            rf"{r}/environments/[^/]+/deployment_protection_rules$",
+            const({"total_count": 0, "custom_deployment_protection_rules": []}),
+        ),
+        # Orgs
+        (
+            r"^/organizations/[^/]+/actions/cache/retention-limit$",
+            const({days: op["actions_cache"][days]}),
+        ),
+        (
+            r"^/organizations/[^/]+/actions/cache/storage-limit$",
+            const({size: op["actions_cache"][size]}),
+        ),
+        (rf"{o}/actions/oidc/customization/sub$", no_oidc_template),
+        (rf"{o}/actions/oidc/customization/properties/repo$", const([])),
+        (rf"{o}/interaction-limits/pulls/creation-cap$", const(op["pr_creation_cap"])),
+        (rf"{o}/actions/policies$", const({"total_count": 0, "policies": []})),
+        (rf"{o}/actions/permissions/repositories$", refuse(409, "Conflict")),
+        (rf"{o}/actions/runners$", const({"total_count": 0, "runners": []})),
+        (
+            rf"{o}/actions/runner-groups$",
+            const({"total_count": 1, "runner_groups": [DEFAULT_RUNNER_GROUP]}),
+        ),
+        (
+            rf"{o}/actions/runner-groups/\d+/repositories$",
+            const({"total_count": 0, "repositories": []}),
+        ),
+        (
+            rf"{o}/actions/runner-groups/\d+/runners$",
+            const({"total_count": 0, "runners": []}),
+        ),
+        (rf"{o}/actions/hosted-runners$", const({"total_count": 0, "runners": []})),
+        (
+            rf"{o}/settings/network-configurations$",
+            const({"total_count": 0, "network_configurations": []}),
+        ),
+        (rf"{o}/dependabot/repository-access$", const(access)),
+        (
+            rf"{o}/copilot/coding-agent/permissions$",
+            const({"enabled_repositories": op["copilot_cloud_agent_repos"]}),
+        ),
+        (
+            rf"{o}/copilot/policies/code-review$",
+            const(
+                {
+                    "configured_state": review,
+                    "effective_state": review,
+                    "editable": True,
+                    "managed_by": "organization",
+                }
+            ),
+        ),
+        (rf"{o}/copilot/content_exclusion$", const({})),
+        (
+            rf"{o}/copilot/billing$",
+            const(
+                {
+                    "seat_breakdown": SEATS,
+                    **op["copilot_policies"],
+                    "plan_type": "business",
+                }
+            ),
+        ),
+        (rf"{o}/code-scanning/ai-scan$", const(op["ai_scan"])),
+        (rf"{o}/secret-scanning/custom-patterns$", const([])),
+        (
+            rf"{o}/secret-scanning/pattern-configurations$",
+            const(
+                {
+                    "pattern_config_version": None,
+                    "provider_pattern_overrides": [],
+                    "custom_pattern_overrides": [],
+                }
+            ),
+        ),
+        (rf"{o}/rulesets$", const([])),
+        (rf"{o}/hooks$", const([])),
+        (rf"{o}/public_members$", const([{"login": ME, "type": "User"}])),
+        (rf"{o}/organization-roles$", const({"total_count": 0, "roles": []})),
+        (rf"{o}/properties/(installations|schema)$", const([])),
+        (rf"{o}/(issue-types|issue-fields|blocks)$", const([])),
+        (rf"{o}/private-registries$", const({"total_count": 0, "configurations": []})),
+        # The account
+        (r"^/user/(public_emails|repository_invitations)$", const([])),
+        (r"^/users?/([^/]+/)?social_accounts$", const([])),
+        (r"^/user/(blocks|issue-types|issue-fields)$", const([])),
+        (r"^/gists$", const([])),
+        # Secrets and variables anywhere else (environments, Agents...)
+        (r"/secrets$", const({"total_count": 0, "secrets": []})),
+        (r"/variables$", const({"total_count": 0, "variables": []})),
+    ]
+
+
+# GraphQL, answered field by field ------------------------------------------------
+
+GQL_DEFAULTS: dict[str, Any] = {
+    # Repository
+    "hasSponsorshipsEnabled": False,
+    "issueCreationPolicy": "ALL",
+    "usesCustomOpenGraphImage": False,
+    "openGraphImageUrl": "https://opengraph.githubassets.com/x",
+    "mergeQueue": None,
+    # Organization
+    "ipAllowListEnabledSetting": "DISABLED",
+    "ipAllowListForInstalledAppsEnabledSetting": "DISABLED",
+    "notificationDeliveryRestrictionEnabledSetting": "DISABLED",
+    "samlIdentityProvider": None,
+    "announcementBanner": None,
+    # User
+    "pronouns": "",
+    "status": None,
+}
+GQL_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\.\.\.|[A-Za-z_]\w*|-?\d+(?:\.\d+)?|\S')
+
+Selection = list[tuple[str, str, Any]]  # (alias, field, sub-selection or None)
+
+
+def gql_parse(query: str) -> Selection:
+    """The top-level selection of a GraphQL document (aliases, fragments and all)."""
+    text = re.sub(r"#[^\n]*", "", query)
+    tokens = [t for t in GQL_TOKEN.findall(text) if t != ","] + ["}"]
+    if "{" not in tokens:
+        return []
+    found, _ = gql_selection(tokens, tokens.index("{"))
+    return found
+
+
+def gql_skip(tokens: list[str], i: int, open_: str, close: str) -> int:
+    """The index after the bracket group starting at tokens[i]."""
+    depth = 0
+    while i < len(tokens):
+        depth += (tokens[i] == open_) - (tokens[i] == close)
+        i += 1
+        if depth == 0:
+            break
+    return i
+
+
+def gql_directives(tokens: list[str], i: int) -> int:
+    """The index after any directives starting at tokens[i]."""
+    while i < len(tokens) and tokens[i] == "@":
+        i += 2
+        if i < len(tokens) and tokens[i] == "(":
+            i = gql_skip(tokens, i, "(", ")")
+    return i
+
+
+def gql_selection(tokens: list[str], i: int) -> tuple[Selection, int]:
+    """Parses the selection set starting at tokens[i] == '{'."""
+    found: Selection = []
+    i += 1
+    while i < len(tokens) and tokens[i] != "}":
+        if tokens[i] == "...":
+            i += 1
+            if tokens[i] == "on":
+                i += 2
+            i = gql_directives(tokens, i)
+            if tokens[i] == "{":
+                inline, i = gql_selection(tokens, i)
+                found += inline
+            else:
+                i += 1  # a named fragment: its fields aren't known here
+            continue
+        alias = field = tokens[i]
+        i += 1
+        if tokens[i] == ":":
+            field = tokens[i + 1]
+            i += 2
+        if tokens[i] == "(":
+            i = gql_skip(tokens, i, "(", ")")
+        i = gql_directives(tokens, i)
+        sub: Selection | None = None
+        if tokens[i] == "{":
+            sub, i = gql_selection(tokens, i)
+        found.append((alias, field, sub))
+    return found, i + 1
+
+
+def gql_fields(query: str) -> set[str]:
+    """Every field name a GraphQL document selects, at any depth."""
+
+    def walk(sel: Selection) -> set[str]:
+        names: set[str] = set()
+        for _, field, sub in sel:
+            names |= {field} | (walk(sub) if sub else set())
+        return names
+
+    return walk(gql_parse(query))
+
+
+def gql_value(field: str, sub: Selection | None, values: dict[str, Any]) -> Any:
+    """A field's answer: its value in values, else an empty connection or object."""
+    if field in values:
+        value = copy.deepcopy(values[field])
+        if sub and isinstance(value, dict):
+            return {a: value.get(f, gql_value(f, s, values)) for a, f, s in sub}
+        return value
+    if field in ("nodes", "edges"):
+        return []
+    if field == "totalCount":
+        return 0
+    if field == "pageInfo":
+        return {"hasNextPage": False, "endCursor": None}
+    if sub is None:
+        return None
+    return {a: gql_value(f, s, values) for a, f, s in sub}
+
+
 class FakeGitHub:
     """Callable api(method, path, body=None); only page=1 of a list has items."""
 
@@ -121,6 +565,9 @@ class FakeGitHub:
         stateful_rulesets: bool = False,
         gql: dict[str, Any] | None = None,
         budgets: list[dict[str, Any]] | None = None,
+        configs: list[dict[str, Any]] | None = None,
+        defaults: dict[int, str] | None = None,
+        attached: dict[str, int] | None = None,
     ) -> None:
         self.calls: list[Call] = []
         self.repos = default_repos() if repos is None else repos
@@ -133,8 +580,24 @@ class FakeGitHub:
             {} if stateful_rulesets else None
         )
         self.next_id = 100
-        self.gql = gql or {}  # what a GraphQL repository query answers
+        self.gql = gql or {}  # GraphQL field values, over GQL_DEFAULTS
         self.budgets = budgets or []
+        # The org's code security configurations, the default ones for new
+        # repos ({id: "all", "public"...}) and the one each org repo has.
+        self.configs = (
+            [global_config(), policy_config()] if configs is None else configs
+        )
+        self.defaults = (
+            {CONFIG_ID: wanted.CODE_SECURITY_DEFAULT_FOR()}
+            if defaults is None
+            else defaults
+        )
+        self.attached = (
+            {r["full_name"]: CONFIG_ID for r in self.repos.get(ORG, [])}
+            if attached is None
+            else attached
+        )
+        self.table = defaults_table()
 
     def writes(self) -> list[Call]:
         """Every call that isn't a GET."""
@@ -155,16 +618,23 @@ class FakeGitHub:
         found = self.ruleset_call(method, path, body)
         if found is not None:
             return found
+        handled, answer = self.code_security_call(method, path, body)
+        if handled:
+            return answer
         if method != "GET":
             return {}
         return self.read(path)
 
     def graphql(self, body: Any) -> Any:
-        """Answers a GraphQL query with self.gql, and a mutation with its repo id."""
+        """Answers a query field by field; the repo mutation with its repo id."""
         if is_mutation(body):
-            repo_id = body["variables"]["input"]["repositoryId"]
-            return {"data": {"updateRepository": {"repository": {"id": repo_id}}}}
-        return {"data": {"repository": dict(self.gql), "node": dict(self.gql)}}
+            given = body["variables"].get("input", {})
+            if "repositoryId" in given:
+                node = {"repository": {"id": given["repositoryId"]}}
+                return {"data": {"updateRepository": node}}
+        values = {**GQL_DEFAULTS, **self.gql}
+        sel = gql_parse(body.get("query", ""))
+        return {"data": {a: gql_value(f, s, values) for a, f, s in sel}}
 
     def mutations(self) -> list[Call]:
         """Every GraphQL mutation sent."""
@@ -192,10 +662,92 @@ class FakeGitHub:
             {"id": i, "name": r["name"], "target": r["target"]} for i, r in rs.items()
         ]
 
+    def config_by_id(self, config_id: int) -> dict[str, Any]:
+        """One configuration, or GitHub's 404."""
+        for c in self.configs:
+            if c["id"] == config_id:
+                return c
+        raise ApiError(404, "Not Found")
+
+    def attach(self, config_id: int, scope: Any, ids: set[int]) -> None:
+        """Attaches a configuration to the org repos a scope names."""
+        for r in self.repos.get(ORG, []):
+            name = r["full_name"]
+            if (
+                scope == "all"
+                or (scope == "all_without_configurations" and name not in self.attached)
+                or (scope == "public" and not r["private"])
+                or (scope == "private_or_internal" and r["private"])
+                or (scope == "selected" and r["id"] in ids)
+            ):
+                self.attached[name] = config_id
+
+    def code_security_call(self, method: str, path: str, body: Any) -> tuple[bool, Any]:
+        """The org's code security configurations, kept between calls."""
+        base = path.split("?")[0]
+        m = re.match(r"^/repos/([^/]+/[^/]+)/code-security-configuration$", base)
+        if m and method == "GET":
+            if m.group(1) not in self.attached:
+                return True, None  # GitHub's 204: none attached
+            cfg = copy.deepcopy(self.config_by_id(self.attached[m.group(1)]))
+            return True, {"status": "attached", "configuration": cfg}
+        m = re.match(rf"{CONFIGS}(?:/(\d+|defaults|detach))?(?:/(\w+))?$", base)
+        if not m:
+            return False, None
+        first, second = m.group(1), m.group(2)
+        if first is None:
+            if method != "POST":
+                return True, copy.deepcopy(self.configs)
+            self.next_id += 1
+            made = config(self.next_id, dict(body))
+            made["enforcement"] = body.get("enforcement", "enforced")
+            self.configs.append(made)
+            return True, copy.deepcopy(made)
+        if first == "defaults":
+            return True, [
+                {"default_for_new_repos": scope, "configuration": cfg}
+                for i, scope in self.defaults.items()
+                for cfg in [copy.deepcopy(self.config_by_id(i))]
+            ]
+        if first == "detach":
+            ids = set(body.get("selected_repository_ids", []))
+            for r in self.repos.get(ORG, []):
+                if r["id"] in ids:
+                    self.attached.pop(r["full_name"], None)
+            return True, None
+        cfg = self.config_by_id(int(first))
+        if second is None:
+            if method == "PATCH":
+                cfg.update(body)
+            if method == "DELETE":
+                self.configs.remove(cfg)
+                return True, None
+            return True, copy.deepcopy(cfg)
+        if second == "defaults" and method == "PUT":
+            scope = body["default_for_new_repos"]
+            self.defaults = {i: s for i, s in self.defaults.items() if s != scope}
+            self.defaults[cfg["id"]] = scope
+            return True, {
+                "default_for_new_repos": scope,
+                "configuration": copy.deepcopy(cfg),
+            }
+        if second == "attach" and method == "POST":
+            given = set(body.get("selected_repository_ids", []))
+            self.attach(cfg["id"], body.get("scope"), given)
+            return True, {}
+        if second == "repositories":
+            return True, [
+                {"status": "attached", "repository": dict(r)}
+                for r in self.repos.get(ORG, [])
+                if self.attached.get(r["full_name"]) == cfg["id"]
+            ]
+        return False, None
+
     def read(self, path: str) -> Any:
         """Default answers for GETs."""
         if re.search(r"[?&]page=([2-9]|\d\d)", path):
             return []
+        base = path.split("?")[0]
         if path.startswith("/installation/repositories"):
             rs = self.repos.get(self.installation or "", [])
             return {"total_count": len(rs), "repositories": list(rs)}
@@ -206,12 +758,14 @@ class FakeGitHub:
             kind = "User" if m.group(1) == ME else "Organization"
             return {"login": m.group(1), "type": kind}
         if path.startswith("/user/memberships/orgs"):
+            if "state=pending" in path:
+                return []
             return [
                 {"organization": {"login": o}, "role": role, "state": "active"}
                 for orgs, role in ((self.orgs, "admin"), (self.member_orgs, "member"))
                 for o in orgs
             ]
-        if path.startswith("/user/repos"):
+        if re.match(r"/user/repos(\?|$)", path):
             return list(self.repos.get(ME, []))
         m = re.match(r"/orgs/([^/?]+)/repos", path)
         if m:
@@ -226,6 +780,9 @@ class FakeGitHub:
             raise ApiError(404, "Not Found")
         if re.match(r"/organizations/[^/]+/settings/billing/budgets", path):
             return {"budgets": list(self.budgets)}
+        for rx, answer in self.table:
+            if re.search(rx, base):
+                return answer(self, base)
         for rx, key in (
             (r"/(actions|dependabot|codespaces)/secrets", "secrets"),
             (r"/actions/variables", "variables"),
@@ -264,11 +821,17 @@ def populated(installation: str | None = None) -> FakeGitHub:
             "environments": [{"id": 1, "name": "prod"}],
         },
         r"^/orgs/acme$": {"login": ORG, **wanted.ORG_SETTINGS()},
-        r"^/orgs/acme/code-security/configurations": [
-            {"id": 3, "name": "GitHub recommended", "target_type": "global"}
-        ],
     }
     return FakeGitHub(repos=repos, routes=routes, installation=installation)
+
+
+def error_message(e: ApiError) -> str:
+    """The message an ApiError was raised with."""
+    found = getattr(e, "message", None)
+    if isinstance(found, str):
+        return found
+    texts = [a for a in e.args if isinstance(a, str)]
+    return texts[-1] if texts else "boom"
 
 
 class Resp:
@@ -318,7 +881,8 @@ class Shim:
                 req.get_method(), url[len(api) :], json.loads(data) if data else None
             )
         except ApiError as e:
-            body = io.BytesIO(b'{"message": "boom"}')
+            message = json.dumps({"message": error_message(e)}).encode()
+            body = io.BytesIO(message)
             raise urllib.error.HTTPError(url, e.status, "err", None, body) from e  # type: ignore[arg-type]
         if isinstance(out, BaseException):
             raise out
@@ -329,8 +893,8 @@ class Shim:
 
 KINDS = "personal account|organization|public|private|fork|API snapshot"
 ENTITY = re.compile(rf"^(\S.*) \(({KINDS})\)$")
-SECTION = re.compile(r"^\s+(Managed|Reported|By hand|Preferences)$")
-ITEM = re.compile(r"^\s+\[(✔|✘| |-)\] (.*)$")
+SECTION = re.compile(r"^\s+(Managed|Reported|Preferences)$")
+ITEM = re.compile(r"^\s+\[(✔|✘|-)\] (.*)$")
 
 Item = tuple[str | None, str, str, list[str]]  # section, mark, text, details
 
