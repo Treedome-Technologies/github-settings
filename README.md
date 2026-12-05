@@ -1,6 +1,6 @@
 # github-settings
 
-Checks, and with `--apply` sets, the security settings of your GitHub account, every organization you administer, and all their repos. It also lists every setting no API can read, so you can check those by hand. A daily workflow checks repos and orgs read-only; you run it yourself on every new repo, to apply, and monthly for the account settings.
+Checks, and with `--apply` sets, every setting of your GitHub account, every organization you administer, and all their repos that GitHub's REST or GraphQL API can read, on any plan. [SETTINGS.md](SETTINGS.md) lists the settings no API can read, so you can check those by hand. A daily workflow checks repos and orgs read-only; you run it yourself on every new repo, to apply, and monthly for the account settings.
 
 ## Install
 
@@ -18,26 +18,26 @@ Python 3.14, standard library only. Nothing to install.
 ./github-settings --update-api-snapshot  # rebuild the snapshot from GitHub's API description
 ```
 
-It reads the policy first (see below), then asks for the token (hidden) every run, keeps it only in memory, and refuses to start without a terminal, so AI sessions can't run it. It goes owner by owner: your account and its repos, then each org you administer (found through the API) and its repos. Forks and archived repos are covered like any repo, unless the policy skips them (one line each); an archived repo is only checked, never changed. Every line prints on every run, in four sections:
+It reads the policy first (see below), then asks for the token (hidden) every run, keeps it only in memory, and refuses to start without a terminal, so AI sessions can't run it. It goes owner by owner: your account and its repos, then each org you administer (found through the API) and its repos. Forks and archived repos are covered like any repo, unless the policy skips them (one line each); an archived repo is only checked, never changed. Every line prints on every run, in three sections:
 
 | Section | What it is |
 |---|---|
 | **Managed** | Applied with `--apply`, checked otherwise |
 | **Reported** | Read and checked; fix by hand where it says so. People, keys, secrets, variables, apps, packages and gists must be on the policy's `allowed_*` lists (names only, never values) |
-| **By hand** | Security settings no API can read, with their right value |
-| **Preferences** | Non-security settings, each with a right value; checked where readable |
+| **Preferences** | Settings that don't affect security or privacy, each with a right value; applied with `--apply` where the API can change them. `check_preferences = false` leaves them out, with one skip line per account, org and repo |
 
-Marks: [✔] pass, [✘] fail (with what differs), [ ] by hand, [-] not on GitHub Free. Lines follow GitHub's settings sidebar order. The run ends with a summary per owner and repo. It writes `report.html` in the current directory (gitignored here) and prints its path. It exits 1 when anything fails. Set `NO_COLOR=1` to turn colors off.
+Marks: [✔] pass, [✘] fail (with what differs), [-] skipped (with why: the policy, the app tokens, or a feature your plan lacks). Lines follow GitHub's settings sidebar order. The run ends with a summary per owner and repo. It writes `report.html` in the current directory (gitignored here) and prints its path. It exits 1 when anything fails. Set `NO_COLOR=1` to turn colors off.
 
 ### Policy
 Every wanted value, allowlist and switch lives in one TOML file: `policy.toml` in the current directory, or the file given with `--policy PATH`. The tool itself holds nothing of yours. Start from [policy.example.toml](policy.example.toml), which is also the schema: a policy must have exactly its keys, with values of the same types (an empty array there is an array of strings), or the run refuses to start and names every offending key. A key added to the example in an update must be added to your policy before the next run. `--check-api` and `--update-api-snapshot` need no policy.
 
-- `[account]`, `[org]` and `[repo]` hold the values for your account, every org you administer and every repo, including the `allowed_*` lists and the wanted values of the by-hand checklists (keyed `"page → setting"`).
+- `[account]`, `[org]` and `[repo]` hold the values for your account, every org you administer and every repo, including the `allowed_*` lists.
 - `[repo_for.LAYER]` changes part of `[repo]` for a kind of repo: `user`, `organization`, `public`, `private`, or a pair such as `user_public`. `[repos."OWNER/REPO"]` changes it for one repo (names ignore case), and `skip = true` leaves that repo out. Later wins: `[repo]`, owner type, visibility, the pair, then the repo's own table. A table here merges into the one it changes; anything else replaces it.
 - `skip_forks` and `skip_archived` leave every fork or archived repo out. `repo.skip_checks` leaves named reported checks out for the repos it applies to, each with a skip line.
+- `check_preferences` checks the settings that don't affect security or privacy; false leaves them out.
 - `allow_ci_apply` lets `--ci --apply` change settings from CI. Leave it off (see Security).
 
-Kept in the code are only facts about GitHub: the API endpoints and snapshot lists, which settings GitHub Free offers where, the GitHub Actions app ID, CodeQL's language names, the two ruleset names, package types, and the settings pages of the by-hand checklists. The security baseline is policy too, and the example holds the strict one: empty allowlists for webhooks, self-hosted runners, environments, autolinks, interaction limits, teams, blocked users, pending invites, org roles, private registries, custom properties, extra rulesets and classic branch protection; GitHub's default OIDC claim; rulesets active with no bypass actors; two-factor on and a private email; Pages over HTTPS. `repo.skip_checks` leaves named checks out for a repo whose acceptable values aren't known ahead, such as a shared workflow repo.
+Kept in the code are only facts about GitHub: the API endpoints and snapshot lists, how each endpoint answers when a plan lacks a feature, the GitHub Actions app ID, CodeQL's language names, the two ruleset names and package types. The security baseline is policy too, and the example holds the strict one: empty allowlists for webhooks, self-hosted runners, environments, autolinks, interaction limits, teams, blocked users, pending invites, org roles, private registries, custom properties, extra rulesets and classic branch protection; GitHub's default OIDC claim; rulesets active with no bypass actors; two-factor on and a private email; Pages over HTTPS. `repo.skip_checks` leaves named checks out for a repo whose acceptable values aren't known ahead, such as a shared workflow repo.
 
 ### GitHub API changes
 [api_snapshot.json](src/github_settings/api_snapshot.json) is the API snapshot: the answer fields of the GETs that return settings (`API_READS` in `apicheck.py`), every PUT, PATCH and DELETE endpoint under repos, orgs and the account in the watched categories, and the request-body fields of those PUTs and PATCHes. It's built from GitHub's published [REST API description](https://github.com/github/rest-api-description). Every run fails a field in a GitHub answer that the snapshot doesn't know, under **GitHub API**. `--check-api` downloads the description (no token) and fails every endpoint, answer field and request-body field added or gone. After handling a change (a new setting goes in the code, SETTINGS.md and policy.example.toml), run `--update-api-snapshot` and commit the snapshot. A field GitHub sends but its description lacks goes in `API_EXTRA_FIELDS`. Neither option needs a token or a terminal.
@@ -82,12 +82,12 @@ jobs:
 |---|---|---|
 | Repo and org settings, rulesets, workflow files, secret and variable names, org budgets, your public org membership | Classic PAT, typed at the prompt | **`repo`** and **`admin:org`**: write-capable; `--apply` needs them, and checking reads through them. Who can create issues, the Sponsor button and Discussions go through GitHub's GraphQL API with the same token (`repo`), since REST can't change them |
 | Org webhooks | same PAT | `admin:org_hook`: write-capable, only read |
-| Account: email privacy, 2FA, profile | same PAT | `user` → `user:email` and `read:user` only: read-only |
+| Account: email privacy, 2FA, profile, blocked users | same PAT | **`user`**: write-capable, only read. Reading blocked users needs the whole scope |
 | Account keys: SSH, signing, GPG | same PAT | `read:public_key`, `read:ssh_signing_key`, `read:gpg_key` only: read-only |
 | Packages (account and orgs) | same PAT | `write:packages` → `read:packages` only: read-only |
-| Public gists | none | public data |
+| Gists, public and secret | same PAT | **`gist`**: write-capable, only read |
+| Account Codespaces secrets | same PAT | **`codespace`**: write-capable, only read |
 | Daily check: every repo and org setting above (org budgets through Administration, your public membership through Members), plus the org's fine-grained token lists | Two private GitHub Apps, one per account (a private app installs only on its owner) | Read-only permissions listed below; each run mints 1-hour installation tokens. Can't read account settings, packages, repo Codespaces secrets, merge settings or ruleset bypass lists (GitHub shows the last three only with write access) |
-| Secret gists, blocked users, account Codespaces secrets | not read | Reading them needs scopes that can also write, so they're by-hand checks |
 
 Create the PAT at **Settings → Developer settings → Personal access tokens → Tokens (classic)**, with an expiry, keep it in a password manager, and tick only the boxes above. The everyday `gh` login is never read.
 

@@ -9,6 +9,9 @@
 # credential that can change, and delete, every repo it reaches (README →
 # Security).
 allow_ci_apply = false
+# Check the settings that don't affect security or privacy (SETTINGS.md →
+# preference). With false, each account, org and repo prints one skip line.
+check_preferences = true
 # Leave every fork, or every archived repo, out of the run (one line each).
 skip_forks = false
 skip_archived = false
@@ -25,6 +28,20 @@ allowed_packages = []      # OWNER:TYPE/NAME
 allowed_public_gists = []  # gist IDs
 allowed_org_memberships = []     # orgs you're in without administering them
 allowed_interaction_limits = []  # e.g. "existing_users", "contributors_only"
+allowed_public_emails = []        # addresses shown publicly
+allowed_notification_emails = []  # where account email may go
+allowed_repo_invitations = []     # OWNER/REPO invitations waiting for you
+allowed_blocked_users = []        # logins (needs the user token scope)
+allowed_codespaces_secrets = []   # names (needs the codespace token scope)
+allowed_secret_gists = []         # gist IDs (needs the gist token scope)
+# Preferences.
+allowed_pinned_items = []         # OWNER/REPO or gist IDs
+allowed_social_accounts = []      # URLs
+allowed_saved_replies = []        # titles
+allowed_issue_types = []          # names
+allowed_issue_fields = []         # names
+pronouns = ""
+status = ""
 # Two-factor authentication on, and the primary email's visibility.
 two_factor_authentication = true
 email_visibility = "private"
@@ -34,47 +51,6 @@ profile_equal = { hireable = false }
 profile_filled = ["name"]
 profile_empty = []
 
-# Settings no API can read, printed with their wanted value. Keys are
-# "page → setting" as the tool prints them.
-[account.by_hand]
-"Public profile → Include private contributions on my profile" = "on"
-"Public profile → Make profile private and hide activity" = "off"
-"Notifications → Dependabot alerts" = "email on"
-"Billing and licensing → Budgets and alerts → every budget (Actions, Packages, Codespaces, Copilot)" = "$0"
-"Emails → Block command line pushes that expose my email" = "on"
-"Emails → backup email address" = "set"
-"Password and authentication → two-factor methods" = "a passkey or security key plus an authenticator app; recovery codes stored safely"
-"Sessions → web and GitHub Mobile sessions" = "only ones you recognize"
-"SSH and GPG keys → Vigilant mode" = "on"
-"Moderation → Blocked users → blocked users" = "only ones you blocked on purpose"
-"Repositories → default branch name" = "main"
-"Codespaces → GPG verification" = "off"
-"Codespaces → Trusted repositories" = "none"
-"Codespaces → secrets" = "none"
-"Copilot → Suggestions matching public code" = "Block"
-"Copilot → Allow GitHub to use my data for AI model training" = "Disabled"
-"Copilot → Copilot access to Bing" = "Disabled"
-"Copilot → Cloud agent → Repository access" = "No repositories"
-"Copilot → Cloud agent → Partner agents" = "off"
-"Code security → enable for new repositories (dependency graph, Dependabot alerts and security updates)" = "on"
-"Code security → Push protection for yourself" = "on"
-"Code security → private vulnerability reporting for new public repositories" = "on"
-"Applications → installed and authorized GitHub Apps and OAuth apps" = "only ones you use"
-"Security log → recent events" = "nothing unexpected"
-"Developer settings → personal access tokens" = "nothing unused; only with an expiry"
-"Developer settings → GitHub Apps and OAuth Apps you own" = "only ones you use"
-"Your gists → secret gists" = "only ones you made on purpose: anyone with the link can read them"
-
-[account.preferences]
-"Public profile → pronouns, status, achievements" = "GitHub's defaults"
-"Appearance → theme, tab size, contrast" = "GitHub's defaults"
-"Accessibility → link underlines, hovercards, character keys, command palette, autoplay" = "GitHub's defaults"
-"Notifications → watching, participating, Actions and email preferences" = "GitHub's defaults"
-"Codespaces → region, idle timeout, editor, retention, dotfiles" = "GitHub's defaults"
-"Saved replies → replies" = "none"
-"Scheduled reminders → reminders" = "none"
-"Feature preview → previews" = "none enabled"
-
 ######################################################################################
 #                       Organizations (every org you administer)                     #
 ######################################################################################
@@ -83,8 +59,9 @@ profile_empty = []
 allowed_owners = []                 # owners besides you (logins)
 allowed_members = []                # members who aren't owners (logins)
 allowed_outside_collaborators = []  # logins
-allowed_secrets = []                # Actions, Dependabot and Codespaces secret names
-allowed_variables = []              # Actions variable names
+allowed_secrets = []                # Actions, Dependabot, Codespaces and Agents secret names
+allowed_variables = []              # Actions and Agents variable names
+allowed_secret_repos = []           # "NAME: OWNER/REPO" for secrets and variables shared with selected repos
 allowed_apps = []                   # app slugs, besides the apps the org owns
 allowed_tokens = []                 # fine-grained tokens and requests, "OWNER: TOKEN NAME"
 allowed_packages = []               # OWNER:TYPE/NAME
@@ -97,9 +74,28 @@ allowed_webhooks = []               # hook URLs (or names)
 allowed_without_2fa = []            # members without two-factor authentication
 allowed_insecure_2fa = []           # members with text-message two-factor
 allowed_private_registries = []     # Dependabot private registry names
+allowed_public_members = []         # members shown publicly, besides you
+allowed_actions_repos = []          # repos allowed to run Actions, when that's "selected"
+allowed_actions_policies = []       # Actions policy names
+allowed_runners = []                # self-hosted runner names
+allowed_runner_groups = []          # runner group names
+allowed_hosted_runners = []         # larger runner and network configuration names
+allowed_secret_patterns = []        # custom secret scanning pattern names
+allowed_content_exclusions = []     # Copilot content exclusion paths
+allowed_org_rulesets = []           # org ruleset names
+allowed_oidc_properties = []        # custom properties in OIDC tokens
+allowed_property_apps = []          # app slugs that may set custom property values
+allowed_domains = []                # verified or approved domains
+allowed_ip_entries = []             # IP allow list entry names
+allowed_dependabot_repos = []       # private repos Dependabot may read
+# Preferences.
 allowed_custom_properties = []      # custom property names
+allowed_issue_types = []            # names
+allowed_issue_fields = []           # names
 # GitHub's default OIDC subject claim (true) or a custom template (false).
 oidc_default_subject = true
+# OIDC subject claims use immutable IDs, which survive a rename.
+oidc_immutable_subject = true
 # Your own membership shown on your profile.
 public_membership = false
 # Release immutability for the org's repos: "all", "none" or "selected".
@@ -108,10 +104,8 @@ immutable_releases = "all"
 self_hosted_runners = "none"
 # A custom resource link on push protection's block message.
 push_protection_custom_link = false
-# The code security configuration made the default for new repos, and which
-# new repos ("public", "private_and_internal" or "all").
-default_security_configuration = "GitHub recommended"
-default_configuration_for = "public"
+# Which repos Copilot's coding agent may work in: "all", "selected" or "none".
+copilot_cloud_agent_repos = "none"
 # Checked only: the default branch name for new repos.
 default_branch = "main"
 # Actions logs and artifacts, in days.
@@ -123,6 +117,10 @@ budget_alerting = { will_alert = false, alert_recipients = [] }
 # Profile fields (GET /orgs/ORG) that must be set, and that must be empty.
 profile_filled = ["name", "description"]
 profile_empty = ["email", "location", "twitter_username"]
+# Enterprise Cloud features, read as off on other plans.
+notification_restriction = false
+saml = false
+announcement_banner = false  # preference
 
 # Org settings the API can change.
 [org.settings]
@@ -146,6 +144,7 @@ members_can_change_repo_visibility = false
 members_can_create_teams = false
 members_can_delete_issues = false
 two_factor_requirement_enabled = true
+members_can_view_dependency_insights = false
 
 [org.actions]
 enabled_repositories = "all"
@@ -159,40 +158,71 @@ approval_policy = "all_external_contributors"
 run_workflows_from_fork_pull_requests = false
 send_write_tokens_to_workflows = false
 send_secrets_and_variables = false
+require_approval_for_fork_pr_workflows = true
 
 [org.workflow_permissions]
 default_workflow_permissions = "read"
 can_approve_pull_request_reviews = false
 
+# Applied when actions.allowed_actions is "selected".
+[org.allowed_action_sources]
+github_owned_allowed = true
+verified_allowed = false
+patterns_allowed = ["{owner}/*"]
+
+[org.actions_cache]  # preference; needs a payment method
+max_cache_retention_days = 7
+max_cache_size_gb = 10
+
+# Most open pull requests from people without write access, in public repos.
+[org.pr_creation_cap]
+enabled = true
+max_open_pull_requests = 5
+include_drafts = true
+
+# The org's own code security configuration: created when missing, kept as
+# below, enforced, attached to every org repo, and the default for new repos
+# ("all", "none", "public" or "private_and_internal"). Malware alerts have no
+# API field: turn them on by hand once.
+[org.code_security_configuration]
+name = "Baseline"
+description = "Security features for every repo"
+default_for_new_repos = "all"
+advanced_security = "enabled"
+dependency_graph = "enabled"
+dependency_graph_autosubmit_action = "disabled"
+dependabot_alerts = "enabled"
+dependabot_security_updates = "enabled"
+code_scanning_default_setup = "enabled"
+secret_scanning = "enabled"
+secret_scanning_push_protection = "enabled"
+secret_scanning_non_provider_patterns = "enabled"
+secret_scanning_generic_secrets = "disabled"
+secret_scanning_validity_checks = "not_set"
+private_vulnerability_reporting = "enabled"
+
+[org.ai_scan]  # uses AI credits
+repository_scan = "disabled"
+pr_scan = "disabled"
+
+[org.dependabot_repository_access]
+default_level = "public"
+
+# Checked only: change on Settings → Copilot → Policies.
+[org.copilot_policies]
+public_code_suggestions = "block"
+ide_chat = "disabled"
+platform_chat = "disabled"
+cli = "disabled"
+seat_management_setting = "disabled"
+
+[org.copilot_code_review]  # Copilot Business
+state = "disabled"
+
 # Readable member-privilege preferences.
 [org.privilege_preferences]
 display_commenter_full_name_setting_enabled = false
 readers_can_create_discussions = true
-
-[org.by_hand]
-"Member privileges → App access requests → who can request apps" = "no one"
-"Member privileges → GitHub Apps → Allow repository admins to install GitHub Apps for their repositories" = "off"
-"Moderation → Moderators → moderators" = "none"
-"Discussions → Enable discussions for this organization" = "off"
-"Authentication security → Only allow secure two-factor methods" = "on"
-"Advanced Security → Global settings → Copilot Autofix" = "on"
-"Third-party access → OAuth application policy → Third-party application access policy" = "restricted"
-"Third-party access → Personal access tokens → fine-grained tokens" = "Require administrator approval; classic tokens stay allowed (this tool uses one)"
-"Third-party access → Personal access tokens → maximum lifetime" = "366 days (default)"
-"Third-party access → Personal access tokens → Active tokens and Pending requests" = "only tokens you approved and still use (only a GitHub App can read these lists)"
-
-[org.preferences]
-"Member privileges → commit comments" = "on (default)"
-"Member privileges → projects base permission" = "No access"
-"Member privileges → sponsors updates" = "off"
-"Repository → General → default labels" = "GitHub's defaults"
-"Repository → topics" = "none"
-"Packages → default package settings" = "GitHub's defaults"
-"Pages → verified domains" = "none"
-"Advanced Security → Global settings → Grouped security updates" = "on"
-"Advanced Security → Global settings → Dependabot on Actions runners" = "on"
-"Advanced Security → Global settings → Recommend the extended query suite for repositories enabling default setup" = "off"
-"Audit log → display IP addresses" = "on"
 
 ######################################################################################
 #                                       Repos                                        #
@@ -201,14 +231,12 @@ readers_can_create_discussions = true
 # of it for a kind of repo, and [repos."OWNER/REPO"] tables for one repo.
 # Precedence, later wins: [repo], [repo_for.user] or [repo_for.organization],
 # [repo_for.public] or [repo_for.private], [repo_for.user_public] (and the
-# other owner_visibility pairs), then [repos."OWNER/REPO"]. Settings GitHub
-# Free offers only on public repos are left out of private ones whatever the
-# policy says.
+# other owner_visibility pairs), then [repos."OWNER/REPO"].
 [repo]
 # Allowlists: names only, never values.
 allowed_collaborators = []     # logins besides the owner
-allowed_secrets = []           # Actions, Dependabot and Codespaces secret names
-allowed_variables = []         # Actions and environment variable names (ENV/NAME)
+allowed_secrets = []           # Actions, Dependabot, Codespaces, Agents and environment secret names (ENV/NAME)
+allowed_variables = []         # Actions, Agents and environment variable names (ENV/NAME)
 allowed_workflow_actions = []  # OWNER/NAME of actions a workflow may use directly
 allowed_deploy_keys = []       # key titles
 allowed_teams = []             # team slugs with access (org repos)
@@ -221,8 +249,14 @@ allowed_classic_protection = []      # branches with classic protection (public 
 allowed_rulesets = []                # rulesets besides the two managed ones
 allowed_copilot_review_rulesets = [] # rulesets that request Copilot review
 allowed_custom_property_values = []  # properties with a value (org repos)
+allowed_actions_policies = []        # Actions policy names
+allowed_pr_cap_bypass = []           # logins exempt from the pull request cap (public repos)
+allowed_secret_patterns = []         # custom secret scanning pattern names
+allowed_environment_rules = []       # "ENV: branch PATTERN" or "ENV: rule APP"
+allowed_topics = []                  # preference
 # GitHub's default OIDC subject claim (true) or a custom template (false).
 oidc_default_subject = true
+oidc_immutable_subject = true
 # Checked only: a Pages site, if any, served only over HTTPS.
 pages_https_enforced = true
 # Both managed rulesets: "active", "evaluate" or "disabled", and who can
@@ -233,7 +267,8 @@ ruleset_bypass_actors = []
 # Labels of reported checks to leave out for this repo (one skip line each).
 skip_checks = []
 # Release immutability, Dependabot alerts and security updates, and private
-# vulnerability reporting (public repos): on or off.
+# vulnerability reporting (public repos): on or off. Personal repos only, except
+# release immutability; org repos get them from org.code_security_configuration.
 release_immutability = true
 dependabot_alerts = true
 dependabot_security_updates = true
@@ -248,6 +283,8 @@ is_template = false
 allow_private_forks = false  # org private repos
 workflow_access = "none"     # private repos: other repos using this one's workflows
 filled = ["description"]     # repo fields that must be set
+merge_queue = false          # org repos; needs Team
+custom_social_preview = false  # preference, public repos
 retention_days = 90
 # Required approving reviews in the default-branch ruleset.
 required_approvals = 0
@@ -282,7 +319,7 @@ has_wiki = false
 has_projects = false
 web_commit_signoff_required = false
 
-# Public repos only (GitHub Free).
+# Personal repos; private ones need Secret Protection.
 [repo.security_and_analysis]
 secret_scanning = { status = "enabled" }
 secret_scanning_push_protection = { status = "enabled" }
@@ -317,7 +354,7 @@ send_secrets_and_variables = false
 default_workflow_permissions = "read"
 can_approve_pull_request_reviews = false
 
-[repo.codeql_setup]  # public repos; languages come from the repo's code
+[repo.codeql_setup]  # personal repos; languages come from the repo's code
 state = "configured"
 query_suite = "default"
 
@@ -333,26 +370,43 @@ tool = "CodeQL"
 alerts_threshold = "all"
 security_alerts_threshold = "all"
 
-[repo.by_hand]
-"General → Pushes → Limit how many branches and tags can be updated in a single push" = "off"
-"General → Archives → Include Git LFS objects in archives" = "off"
-"Moderation options → Code review limits → Limit to users explicitly granted read or higher access" = "on"
-"Moderation options → Reported content → accept content reports from" = "prior contributors and collaborators"
-"Copilot → Code review → Allow Copilot to approve pull requests" = "off"
-"Copilot → Code review → Allow Copilot approvals to count toward merge requirements" = "off"
-"Copilot → Code review → Block reviews requested with an external Copilot license" = "on"
-"Advanced Security → Code scanning → Copilot Autofix" = "on"
-"Email notifications → push notification addresses" = "none"
+[repo.pr_creation_cap]  # public repos
+enabled = true
+max_open_pull_requests = 5
+include_drafts = true
 
-[repo.preferences]
-"General → Social preview" = "none (GitHub's default card)"
-"General → Features → Preserve this repository" = "on"
-"General → Issues → Auto-close issues with merged linked pull requests" = "on"
-"Codespaces → prebuilds" = "none"
-"Advanced Security → Private vulnerability reporting → Require a CWE assignment, rate limits" = "off, default limits"
-"Advanced Security → Automatic dependency submission" = "off"
-"Advanced Security → Dependabot rules" = "GitHub presets on"
-"Advanced Security → Grouped security updates" = "on"
+[repo.dependabot_runner]
+runner_type = "standard"
+
+[repo.ai_scan]  # public repos; uses AI credits
+repository_scan = "disabled"
+pr_scan = "disabled"
+
+[repo.copilot_review_access]
+mcp_enabled = false
+cross_repo_context_enabled = false
+
+[repo.copilot_review_preferences]
+severity_filter = "no_filter"
+custom_instructions_enabled = true
+
+# Checked only: change on Settings → Copilot → Cloud agent.
+[repo.copilot_cloud_agent]
+require_actions_workflow_approval = true
+is_firewall_enabled = true
+is_firewall_recommended_allowlist_enabled = true
+custom_allowlist = []
+is_automations_enabled = false
+require_write_access_for_automation_triggers = true
+allow_mcp_configuration = false
+enabled_tools = { codeql = true, copilot_code_review = true, secret_scanning = true, dependency_vulnerability_checks = true }
+
+[repo.code_quality]  # preference, org repos; costs Actions minutes
+state = "not-configured"
+
+[repo.actions_cache]  # preference; needs a payment method
+max_cache_retention_days = 7
+max_cache_size_gb = 10
 
 # Kinds of repos.
 [repo_for.public]
