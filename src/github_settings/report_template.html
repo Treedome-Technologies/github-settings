@@ -32,7 +32,6 @@ h3 { font-size:13px; margin:10px 0 2px; color:var(--muted); text-transform:upper
 <div id="totals"></div>
 <div class="bar">
   <label><input type="checkbox" data-state="fail" checked> Failed</label>
-  <label><input type="checkbox" data-state="todo" checked> By hand</label>
   <label><input type="checkbox" data-state="pass" checked> Passed</label>
   <label><input type="checkbox" data-state="skip" checked> Skipped</label>
   <select id="group"><option value="section">Group by section</option>
@@ -42,22 +41,22 @@ h3 { font-size:13px; margin:10px 0 2px; color:var(--muted); text-transform:upper
 <div id="tree"></div>
 <script>
 const DATA = @DATA@;
-const MARK = {pass:"[✔]", fail:"[✘]", todo:"[ ]", skip:"[-]"};
-const STATE_NAME = {fail:"Failed", todo:"Check by hand", pass:"Passed", skip:"Skipped"};
+const MARK = {pass:"[✔]", fail:"[✘]", skip:"[-]"};
+const STATE_NAME = {fail:"Failed", pass:"Passed", skip:"Skipped"};
 const GROUPS = {public:"Public repos", private:"Private repos", fork:"Forks"};
 function el(tag, cls, text) { const e = document.createElement(tag);
   if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 function active() { return new Set([...document.querySelectorAll(".bar input")]
   .filter(b => b.checked).map(b => b.dataset.state)); }
-function counts(items) { const c = {fail:0, todo:0, pass:0, skip:0};
+function counts(items) { const c = {fail:0, pass:0, skip:0};
   items.forEach(i => c[i.state]++); return c; }
 let SHOWN = new Set();
 function own(n) { return n.items.filter(i => SHOWN.has(i.state)); }
 function allItems(n) { return own(n).concat(...(n.repos || []).map(allItems)); }
 function badges(sum, items) { const c = counts(items);
-  ["fail","todo","pass","skip"].forEach(s => { if (c[s]) sum.append(el("span", "count c-" + s, MARK[s] + " " + c[s])); }); }
+  ["fail","pass","skip"].forEach(s => { if (c[s]) sum.append(el("span", "count c-" + s, MARK[s] + " " + c[s])); }); }
 function itemsBlock(items, by) {
-  const box = el("div"); const keys = by === "state" ? ["fail","todo","pass","skip"] : [];
+  const box = el("div"); const keys = by === "state" ? ["fail","pass","skip"] : [];
   if (by === "section") items.forEach(i => { if (!keys.includes(i.section)) keys.push(i.section); });
   keys.forEach(k => { const group = items.filter(i => (by === "state" ? i.state : i.section) === k);
     if (!group.length) return;
@@ -82,7 +81,7 @@ function render() { const by = document.getElementById("group").value; SHOWN = a
   const tree = document.getElementById("tree"); tree.replaceChildren();
   DATA.forEach(n => { const d = node(n, by, true); if (d) tree.append(d); });
   if (!tree.children.length) tree.append(el("div", "empty", "Nothing matches the filter."));
-  SHOWN = new Set(["fail", "todo", "pass", "skip"]);  // the totals always count everything
+  SHOWN = new Set(["fail", "pass", "skip"]);  // the totals always count everything
   const t = document.getElementById("totals"); t.replaceChildren(); badges(t, DATA.flatMap(allItems)); }
 document.querySelectorAll(".bar input").forEach(box => box.addEventListener("change", render));
 document.getElementById("group").addEventListener("change", render);

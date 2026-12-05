@@ -16,8 +16,9 @@ from unittest import mock
 
 import pytest
 import wanted
+from test_flows import base_answers, run
 
-from github_settings import cli, github, orgs, repos
+from github_settings import account, apicheck, cli, github, orgs, policy, repos
 from github_settings.github import ApiError
 
 
@@ -31,7 +32,7 @@ def http_error(status: int, body: bytes) -> urllib.error.HTTPError:
 
 
 def test_api_sends_json_and_parses_answers() -> None:
-    """REQ-030: requests go only to the GitHub API, with the token and JSON body."""
+    """REQ-036: requests go only to the GitHub API, with the token and JSON body."""
     api = github.make_api("tok", writes=True)
     with mock.patch("urllib.request.urlopen", return_value=Response(b'{"a": 1}')) as op:
         assert api("PATCH", "/repos/o/r", {"has_wiki": False}) == {"a": 1}
@@ -44,7 +45,7 @@ def test_api_sends_json_and_parses_answers() -> None:
 
 
 def test_api_errors_carry_status_and_message() -> None:
-    """REQ-015: an HTTP error becomes an ApiError with GitHub's message."""
+    """REQ-021: an HTTP error becomes an ApiError with GitHub's message."""
     api = github.make_api("tok")
     for body, message in ((b'{"message": "Nope"}', "Nope"), (b"<html>", "<html>")):
         with (
@@ -58,7 +59,7 @@ def test_api_errors_carry_status_and_message() -> None:
 
 @pytest.mark.parametrize("path", ["@evil.example/x", "x", ""])
 def test_api_refuses_paths_that_could_change_the_host(path: str) -> None:
-    """REQ-030: the token never goes anywhere but api.github.com."""
+    """REQ-036: the token never goes anywhere but api.github.com."""
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         github.make_api("tok")("GET", path)
     op.assert_not_called()
@@ -101,7 +102,7 @@ def test_item_before_any_heading_is_only_logged() -> None:
 
 
 def test_report_is_written_with_data_escaped(tmp_path: Path) -> None:
-    """REQ-036, REQ-037: a local report with results as data, never HTML."""
+    """REQ-043, REQ-044: a local report with results as data, never HTML."""
     github.heading("</script><b>x", "personal account")
     github.item("pass", "ok")
     out = tmp_path / "r.html"
@@ -130,7 +131,7 @@ def test_hidden_org_membership_is_found() -> None:
 
 
 def test_token_is_asked_for_at_a_terminal() -> None:
-    """REQ-031: the token comes only from a hidden prompt, and can't be empty."""
+    """REQ-037: the token comes only from a hidden prompt, and can't be empty."""
     with (
         mock.patch("sys.stdin.isatty", return_value=True),
         mock.patch("getpass.getpass", return_value=" tok \n"),
@@ -168,7 +169,7 @@ def test_clean_run_returns_zero_and_entry_exits_with_it() -> None:
 def test_token_reaches_neither_log_nor_report(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """REQ-033, REQ-034: a full run leaves the token out of the log and report."""
+    """REQ-039, REQ-040: a full run leaves the token out of the log and report."""
     caplog.set_level(logging.DEBUG)
     token = "test-token-not-real"  # noqa: S105 (a stand-in, not a credential)
     report = tmp_path / "report.html"
@@ -187,7 +188,7 @@ def test_token_reaches_neither_log_nor_report(
 
 
 def test_redirects_are_followed_only_within_the_api() -> None:
-    """REQ-030: a redirect within api.github.com is followed; any other is refused."""
+    """REQ-036: a redirect within api.github.com is followed; any other is refused."""
     handler = github.SameHostRedirect()
     req = urllib.request.Request("https://api.github.com/a")
     req.add_header("Authorization", "Bearer x")
@@ -204,7 +205,7 @@ def test_redirects_are_followed_only_within_the_api() -> None:
 
 
 def test_closed_stdin_is_refused() -> None:
-    """REQ-032: a closed standard input counts as no terminal."""
+    """REQ-038: a closed standard input counts as no terminal."""
     with (
         mock.patch("sys.stdin.isatty", side_effect=ValueError("closed")),
         pytest.raises(SystemExit),
@@ -215,7 +216,7 @@ def test_closed_stdin_is_refused() -> None:
 def test_unreadable_ci_owner_fails_and_the_rest_runs(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """REQ-015: an owner the app can't read fails its line; the others still run."""
+    """REQ-021: an owner the app can't read fails its line; the others still run."""
     caplog.set_level(logging.INFO)
 
     def broken(method: str, path: str, body: Any = None) -> Any:
@@ -237,7 +238,7 @@ def test_unreadable_ci_owner_fails_and_the_rest_runs(
 
 @pytest.mark.parametrize("apply", [False, True])
 def test_unreadable_repo_fails_one_line(apply: bool) -> None:
-    """REQ-015: a repo that can't be read fails one line instead of the run."""
+    """REQ-021: a repo that can't be read fails one line instead of the run."""
 
     def broken(method: str, path: str, body: Any = None) -> Any:
         raise ApiError(500, "boom")
@@ -248,7 +249,7 @@ def test_unreadable_repo_fails_one_line(apply: bool) -> None:
 
 
 def test_check_runs_can_only_read() -> None:
-    """REQ-010: without writes, the API layer refuses anything but GET."""
+    """REQ-013: without writes, the API layer refuses anything but GET."""
     api = github.make_api("tok")
     for method in ("PATCH", "PUT", "POST", "DELETE"):
         with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
@@ -257,7 +258,7 @@ def test_check_runs_can_only_read() -> None:
 
 
 def test_a_step_whose_wanted_value_cant_be_read_fails_alone() -> None:
-    """REQ-015: a failed read of CI jobs or languages fails only that step."""
+    """REQ-021: a failed read of CI jobs or languages fails only that step."""
     info = {
         "name": "r",
         "visibility": "public",
@@ -277,8 +278,13 @@ def test_a_step_whose_wanted_value_cant_be_read_fails_alone() -> None:
     assert set(unread) == {repos.CODEQL_STEP, repos.RULESET_STEP}
     github.RESULTS.clear()
     lines: list[str] = []
-    with mock.patch.object(
-        repos, "item", side_effect=lambda s, t, d=(): lines.append(t)
+    with (
+        mock.patch.object(
+            repos, "item", side_effect=lambda s, t, d=(): lines.append(t)
+        ),
+        mock.patch.object(
+            github, "item", side_effect=lambda s, t, d=(): lines.append(t)
+        ),
     ):
         repos.report(api, "o/r", [], 0, "o", ["actions"], {repos.RULESET_STEP: "boom"})
         repos.run(api, "o/r", [], 0, "o", ["actions"], {repos.RULESET_STEP: "boom"})
@@ -288,7 +294,7 @@ def test_a_step_whose_wanted_value_cant_be_read_fails_alone() -> None:
 
 
 def test_api_description_edge_shapes() -> None:
-    """REQ-024, REQ-026: odd description shapes give no fields instead of failing."""
+    """REQ-029, REQ-032: odd description shapes give no fields instead of failing."""
     from github_settings import apicheck
 
     spec: dict[str, Any] = {
@@ -300,7 +306,7 @@ def test_api_description_edge_shapes() -> None:
 
 
 def test_schema_size_budget_stops_a_huge_schema() -> None:
-    """REQ-025, REQ-026: a schema that fans out past the budget is refused."""
+    """REQ-030, REQ-032: a schema that fans out past the budget is refused."""
     from github_settings import apicheck
 
     wide: dict[str, Any] = {"allOf": [{"properties": {"a": {}}}] * 50}
@@ -312,7 +318,7 @@ def test_schema_size_budget_stops_a_huge_schema() -> None:
 
 
 def test_missing_rulesets_mean_no_extra_checks() -> None:
-    """REQ-015: a 404 on the rulesets read means none exist, not a failure."""
+    """REQ-021: a 404 on the rulesets read means none exist, not a failure."""
 
     def api(method: str, path: str, body: Any = None) -> Any:
         raise ApiError(404, "Not Found")
@@ -321,7 +327,7 @@ def test_missing_rulesets_mean_no_extra_checks() -> None:
 
 
 def test_read_only_api_sends_graphql_queries() -> None:
-    """REQ-010: a check may POST the tool's GraphQL query, and nothing else."""
+    """REQ-042: a check may POST the tool's GraphQL query, and nothing else."""
     api = github.make_api("tok")
     with mock.patch(
         "urllib.request.urlopen", return_value=Response(b'{"data": {"x": 1}}')
@@ -344,7 +350,7 @@ def test_read_only_api_sends_graphql_queries() -> None:
 )
 @pytest.mark.parametrize("writes", [False, True])
 def test_api_refuses_queries_but_the_tools_own(document: str, writes: bool) -> None:
-    """REQ-010, REQ-035: a plain query other than REPO_QUERY isn't sent."""
+    """REQ-013, REQ-041: a plain query other than REPO_QUERY isn't sent."""
     api = github.make_api("tok", writes=writes)
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         github.graphql(api, document, {"a": "b"})
@@ -372,7 +378,7 @@ def test_api_refuses_queries_but_the_tools_own(document: str, writes: bool) -> N
     ],
 )
 def test_read_only_api_refuses_anything_but_a_query(path: str, body: Any) -> None:
-    """REQ-010: without writes, no mutation, odd body or other path is sent."""
+    """REQ-042: without writes, no mutation, odd body or other path is sent."""
     api = github.make_api("tok")
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         api("POST", path, body)
@@ -380,7 +386,7 @@ def test_read_only_api_refuses_anything_but_a_query(path: str, body: Any) -> Non
 
 
 def test_graphql_mutations_only_with_writes() -> None:
-    """REQ-010: --apply may send a mutation; other methods never pass as a query."""
+    """REQ-042: --apply may send a mutation; other methods never pass as a query."""
     with pytest.raises(ValueError):
         github.make_api("tok")("PUT", "/graphql", {"query": repos.REPO_QUERY})
     api = github.make_api("tok", writes=True)
@@ -400,7 +406,7 @@ def test_graphql_mutations_only_with_writes() -> None:
     ],
 )
 def test_graphql_bodies_pass_the_visibility_guard(variables: dict[str, Any]) -> None:
-    """REQ-035: visibility keys in GraphQL variables or their input are refused."""
+    """REQ-041: visibility keys in GraphQL variables or their input are refused."""
     api = github.make_api("tok", writes=True)
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         github.graphql(api, repos.REPO_MUTATION, variables)
@@ -422,7 +428,7 @@ def test_graphql_bodies_pass_the_visibility_guard(variables: dict[str, Any]) -> 
     ],
 )
 def test_graphql_errors_fail_like_any_call(answer: Any, message: str) -> None:
-    """REQ-015: GraphQL errors, or an answer without data, raise ApiError."""
+    """REQ-021: GraphQL errors, or an answer without data, raise ApiError."""
     with pytest.raises(ApiError) as err:
         github.graphql(lambda *a: answer, "query { x }", {})
     assert str(err.value) == f"HTTP 0: {message}"
@@ -453,7 +459,7 @@ def graphql_world(
 
 
 def test_graphql_steps_check_and_apply() -> None:
-    """REQ-007, REQ-016: issues, Sponsor and Discussions via one query, set by ID."""
+    """REQ-010, REQ-022: issues, Sponsor and Discussions via one query, set by ID."""
     state = {
         "issueCreationPolicy": "COLLABORATORS_ONLY",
         "hasSponsorshipsEnabled": True,
@@ -497,13 +503,13 @@ def test_graphql_steps_check_and_apply() -> None:
 
 
 def test_graphql_steps_fail_cleanly() -> None:
-    """REQ-015: a missing repo or node ID fails only its step."""
+    """REQ-021: a missing repo or node ID fails only its step."""
     body = wanted.SPONSORSHIPS()
 
     def nothing(method: str, path: str, body: Any = None) -> Any:
         return {"data": {"repository": None}}
 
-    with pytest.raises(ApiError, match="no repository o/r"):
+    with pytest.raises(ApiError, match="no repository"):
         repos.check_step(nothing, "/repos/o/r", {}, "GRAPHQL", "", body)
     with pytest.raises(ApiError, match="no node_id"):
         repos.apply_step(nothing, "/repos/o/r", {}, "GRAPHQL", "", body)
@@ -543,7 +549,7 @@ def budget(product: str, amount: int = 0, stop: bool = True, **kw: Any) -> Any:
 
 
 def test_budgets_checked_by_product() -> None:
-    """REQ-007: every product needs an org budget of $0 that stops usage."""
+    """REQ-010: every product needs an org budget of $0 that stops usage."""
     good = [budget(p) for p in wanted.BUDGET_PRODUCTS()]
     assert orgs.budget_problems(budget_api(good, []), BUDGETS) == []
     found = orgs.budget_problems(
@@ -570,7 +576,7 @@ def test_budgets_checked_by_product() -> None:
 
 
 def test_budgets_updated_in_place_or_created() -> None:
-    """REQ-014, REQ-015: existing budgets are updated, missing ones created."""
+    """REQ-017, REQ-021: existing budgets are updated, missing ones created."""
     calls: list[tuple[str, str, Any]] = []
     existing = [budget("actions", amount=5), budget("packages")]
     assert orgs.apply_budgets(budget_api(existing, calls), BUDGETS) == []
@@ -596,7 +602,7 @@ def test_budgets_updated_in_place_or_created() -> None:
 
 
 def test_org_managed_lines_for_budgets_link_and_membership() -> None:
-    """REQ-003, REQ-015: the org's special managed lines check and apply."""
+    """REQ-003, REQ-021: the org's special managed lines check and apply."""
     lines: list[tuple[str, str, list[str]]] = []
 
     def api(method: str, path: str, body: Any = None) -> Any:
@@ -611,8 +617,12 @@ def test_org_managed_lines_for_budgets_link_and_membership() -> None:
             raise ApiError(403, "no")
         return [] if "page=" in path else {}
 
-    with mock.patch.object(
-        orgs, "item", side_effect=lambda s, t, d=(): lines.append((s, t, list(d)))
+    def record(s: str, t: str, d: Any = ()) -> None:
+        lines.append((s, t, list(d)))
+
+    with (
+        mock.patch.object(orgs, "item", side_effect=record),
+        mock.patch.object(github, "item", side_effect=record),
     ):
         orgs.report_org(api, "org", "me")
         orgs.run_org(api, "org", "me")
@@ -643,7 +653,7 @@ def test_org_managed_lines_for_budgets_link_and_membership() -> None:
 
 
 def test_budgets_match_either_product_field() -> None:
-    """REQ-007, REQ-014: a budget naming its product either way is found."""
+    """REQ-010, REQ-017: a budget naming its product either way is found."""
     from github_settings import orgs
 
     one = {
@@ -662,3 +672,472 @@ def test_budgets_match_either_product_field() -> None:
         "budget_product_skus": ["actions"],
     }
     assert orgs.product_budgets([one, many, other], "actions") == [one, many]
+
+
+def recorded(module: Any) -> tuple[list[tuple[str, str, list[str]]], Any]:
+    """Every line module.item logs, and the patch that records them."""
+    lines: list[tuple[str, str, list[str]]] = []
+    patch = mock.patch.object(
+        module, "item", side_effect=lambda s, t, d=(): lines.append((s, t, list(d)))
+    )
+    return lines, patch
+
+
+RULESETS_REFUSAL = "Upgrade to GitHub Team to enable this feature."
+
+
+def test_plan_limits_turn_refusals_into_skip_lines() -> None:
+    """REQ-005: a refusal the table lists for its endpoint is a skip naming the
+    plan; any other refusal, or one without a path, still fails."""
+    limited = ApiError(403, RULESETS_REFUSAL, "/orgs/o/rulesets?per_page=100")
+    assert github.plan_limit(limited) == (
+        f"needs GitHub Team (GitHub: HTTP 403: {RULESETS_REFUSAL})"
+    )
+    assert github.plan_limit(ApiError(403, "other", "/orgs/o/rulesets")) == ""
+    assert github.plan_limit(ApiError(403, RULESETS_REFUSAL)) == ""
+
+    def refuse(*_: Any) -> list[str]:
+        raise limited
+
+    lines, patch = recorded(github)
+    with patch:
+        assert github.run_audits([("org rulesets", refuse)]) is False
+        steps: list[github.Step] = [("cap", "PUT", "/x", {})]
+        assert github.run_steps(steps, refuse, refuse, True) is False
+    assert [(s, t.split(":")[0]) for s, t, _ in lines] == [
+        ("skip", "org rulesets"),
+        ("skip", "cap"),
+    ]
+
+
+def test_every_api_error_names_its_path() -> None:
+    """REQ-005: naming_paths fills in the path the plan-limit table needs."""
+
+    def api(method: str, path: str, body: Any = None) -> Any:
+        raise ApiError(404, "Not Found", "/kept" if path == "/a" else "")
+
+    named = github.naming_paths(api)
+    for path, want in (("/a", "/kept"), ("/b", "/b")):
+        with pytest.raises(ApiError) as err:
+            named("GET", path)
+        assert err.value.path == want
+    assert github.naming_paths(lambda *a: a)("GET", "/c") == ("GET", "/c", None)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("HEAD", "/repos/o/r", None),
+        ("GET", "/repos/o/r", {}),
+        ("POST", "/repos/o/r/transfer", {"new_owner": "x"}),
+        ("DELETE", "/repos/o/r", None),
+        ("DELETE", "/orgs/o", None),
+        ("PATCH", "/repos/o/r", {"name": "x"}),
+        (
+            "POST",
+            "/graphql",
+            {
+                "query": repos.REPO_MUTATION,
+                "variables": {"input": {"repositoryId": "R", "name": "x"}},
+            },
+        ),
+    ],
+)
+def test_change_guard_refuses_what_the_tool_never_does(
+    method: str, path: str, body: Any
+) -> None:
+    """REQ-041: no odd method, GET body, transfer, delete, rename or wider
+    mutation reaches GitHub, even with writes."""
+    api = github.make_api("tok", writes=True)
+    with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
+        api(method, path, body)
+    op.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("effect", "message"),
+    [
+        (OSError("down"), "HTTP 0: network error: down"),
+        (lambda *a, **k: Response(b"<html>"), "HTTP 0: GitHub's answer isn't JSON"),
+        (http_error(500, b"[1]"), "HTTP 500: [1]"),
+    ],
+)
+def test_network_errors_and_odd_answers_fail_the_call(
+    effect: Any, message: str
+) -> None:
+    """REQ-021: a network error or an answer that isn't JSON raises ApiError."""
+    with (
+        mock.patch("urllib.request.urlopen", side_effect=effect),
+        pytest.raises(ApiError) as err,
+    ):
+        github.make_api("tok")("GET", "/x")
+    assert str(err.value) == message
+    assert err.value.path == "/x"
+
+
+def test_webhooks_need_the_allowlist_and_tls() -> None:
+    """REQ-009: a hook not allowlisted, or with TLS verification off, fails."""
+    hooks: list[dict[str, Any]] = [
+        {"config": {"url": "https://ok", "insecure_ssl": "0"}},
+        {"config": {"url": "https://ok", "insecure_ssl": 1}},
+        {"name": "web", "config": None},
+    ]
+    assert github.hook_problems(hooks, ["https://ok"]) == [
+        "https://ok: TLS verification off (insecure_ssl)",
+        *github.unexpected(["web"], []),
+    ]
+
+
+def test_dependabot_access_drops_repos_not_allowed() -> None:
+    """REQ-014: repos Dependabot may read but the policy doesn't list are removed."""
+    calls: list[tuple[str, str, Any]] = []
+    path = "/orgs/o/dependabot/repository-access"
+    listed = {
+        "accessible_repositories": [
+            {"id": 1, "full_name": "o/keep"},
+            {"id": 2, "full_name": "o/drop"},
+        ]
+    }
+
+    def api(method: str, p: str, body: Any = None) -> Any:
+        calls.append((method, p, body))
+        return listed if method == "GET" else None
+
+    with mock.patch.dict(
+        policy.POLICY["org"], {"allowed_dependabot_repos": ["o/keep"]}
+    ):
+        assert orgs.apply_dependabot(api, path, {"default_level": "none"}) == []
+    assert calls[-1] == ("PATCH", path, {"repository_ids_to_remove": [2]})
+
+
+def test_ip_allow_list_entries_checked_only_when_on() -> None:
+    """REQ-009: an IP allow list that's on may hold only allowed_ip_entries."""
+    entries = {"nodes": [{"name": "office"}], "totalCount": 1}
+
+    def org_with(setting: str) -> github.Api:
+        node = {"ipAllowListEnabledSetting": setting, "ipAllowListEntries": entries}
+        return lambda *a: {"data": {"organization": node}}
+
+    assert orgs.ip_allow_list_problems(org_with("DISABLED"), "o") == []
+    with mock.patch.dict(policy.POLICY["org"], {"allowed_ip_entries": []}):
+        found = orgs.ip_allow_list_problems(org_with("ENABLED"), "o")
+    assert found == github.unexpected(["office"], [])
+
+
+def test_org_secret_repos_for_selected_secrets() -> None:
+    """REQ-009: secrets and variables shared with selected repos name them; 409
+    means none, and Codespaces' 404 means the org has none."""
+    base = "/orgs/o"
+
+    def api(method: str, path: str, body: Any = None) -> Any:
+        if path.startswith(f"{base}/codespaces/secrets"):
+            raise ApiError(404, "Not Found")
+        if path == f"{base}/actions/secrets?per_page=100":
+            return {
+                "secrets": [
+                    {"name": "A B", "visibility": "selected"},
+                    {"name": "C", "visibility": "all"},
+                ]
+            }
+        if path.startswith(f"{base}/actions/secrets/A%20B/repositories"):
+            return {"repositories": [{"full_name": "o/r"}]}
+        if path == f"{base}/actions/variables?per_page=100":
+            return {"variables": [{"name": "V", "visibility": "selected"}]}
+        if "/actions/variables/V/" in path:
+            raise ApiError(409, "Conflict")
+        return None
+
+    assert orgs.secret_repos(api, base) == ["A B: o/r"]
+
+    def broken(status: int, where: str) -> github.Api:
+        def call(method: str, path: str, body: Any = None) -> Any:
+            if where in path:
+                raise ApiError(status, "boom")
+            return api(method, path, body)
+
+        return call
+
+    for status, where in ((500, "/codespaces/"), (500, "/A%20B/")):
+        with pytest.raises(ApiError):
+            orgs.secret_repos(broken(status, where), base)
+
+
+def test_attachment_and_attach_edges() -> None:
+    """REQ-019, REQ-020: a detached configuration fails; a repo without an id
+    can't be attached."""
+    found = {"status": "detached", "configuration": {"name": "B"}}
+    assert repos.attachment_problems(found, "B") == [
+        f"status: want one of {repos.ATTACHED}, have 'detached'"
+    ]
+
+    def api(method: str, path: str, body: Any = None) -> Any:
+        if path.startswith("/orgs/o/code-security/configurations"):
+            return [{"name": "B", "id": 1}]
+        return None
+
+    with pytest.raises(ApiError, match="no id"):
+        repos.apply_step(api, "/repos/o/r", {}, "ATTACH", "/x", "B")
+
+
+def test_account_two_factor_and_profile_edges() -> None:
+    """REQ-004, REQ-014: an unseen 2FA state says so; a profile already right
+    isn't written."""
+    audits = dict(account.personal_audits(lambda *a: [], {}, []))
+    assert audits["two-factor authentication"]() == ["this token can't see it"]
+    calls: list[Any] = []
+    user = dict(policy.POLICY["account"]["profile_equal"])
+    account.apply_profile(lambda *a: calls.append(a), user)
+    assert calls == []
+
+
+def test_cli_edges_fail_one_line_each(caplog: pytest.LogCaptureFixture) -> None:
+    """REQ-021: an unreadable account, org list, repo list or named repo fails
+    its line; the run goes on where it can."""
+    caplog.set_level(logging.INFO)
+    answers = base_answers()
+    assert run([], answers, {"/user": 401}) == 1
+    assert "the token's account" in caplog.text
+    assert run([], answers, {"/user/memberships": 500}) == 1
+    assert "organizations you administer: can't list" in caplog.text
+    assert run([], answers, {"/user/repos": 500}) == 1
+    assert "repo list: can't read" in caplog.text
+    assert run(["--apply", "me/gone"], answers, {"/repos/me/gone": 404}) == 1
+
+
+def test_unknown_fields_fail_the_run() -> None:
+    """REQ-029: a field the snapshot doesn't know fails, naming it."""
+    lines, patch = recorded(cli)
+    with patch, mock.patch.object(cli, "heading"):
+        assert cli.unknown_fields() == 0
+        apicheck.UNKNOWN.add(("/x", "zz"))
+        try:
+            assert cli.unknown_fields() == 1
+        finally:
+            apicheck.reset()
+    assert lines[0][:2] == ("fail", "new field from GitHub: zz in /x")
+
+
+# GitHub's API descriptions, as tiny stand-ins ---------------------------------
+
+
+def tiny_spec(extra: str = "") -> dict[str, Any]:
+    """A REST description with a GET for every read and one watched write."""
+    answer: dict[str, Any] = {
+        "responses": {
+            "200": {
+                "content": {"application/json": {"schema": {"properties": {"id": {}}}}}
+            }
+        }
+    }
+    paths: dict[str, Any] = {t: {"get": answer} for t in apicheck.API_READS}
+    body: dict[str, Any] = {
+        "content": {"application/json": {"schema": {"properties": {"a": {}}}}}
+    }
+    paths["/repos/{owner}/{repo}/foo"] = {
+        "put": {"x-github": {"category": "repos"}, "requestBody": body}
+    }
+    if extra:
+        paths[extra] = {"delete": {"x-github": {"category": "repos"}}}
+    return {"paths": paths}
+
+
+def tiny_schema(extra: str = "") -> str:
+    """A GraphQL schema with every watched type and the repo mutation."""
+    types = sorted({*apicheck.WATCHED_ROOT_TYPES, *apicheck.WATCHED_TYPES})
+    parts = [f"type {t} {{ id: ID{extra} }}" for t in types]
+    parts += [
+        "type Mutation { updateRepository(input: UpdateRepositoryInput!): P }",
+        "input UpdateRepositoryInput { a: String }",
+    ]
+    return "\n".join(parts)
+
+
+def test_check_and_update_api_snapshots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """REQ-030, REQ-031, REQ-032: --update-api-snapshot writes both snapshots;
+    --check-api passes on them and fails on any change or failed download."""
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(apicheck, "SNAPSHOT_PATH", tmp_path / "rest.json")
+    monkeypatch.setattr(apicheck, "GRAPHQL_SNAPSHOT_PATH", tmp_path / "gql.json")
+    rest, schema = [tiny_spec()], [tiny_schema()]
+    monkeypatch.setattr(apicheck, "download_description", lambda: rest[0])
+    monkeypatch.setattr(apicheck, "download_schema", lambda: schema[0])
+    assert cli.main(["--update-api-snapshot"]) == 0
+    assert cli.main(["--check-api"]) == 0
+    rest[0] = tiny_spec("/orgs/{org}/new")
+    schema[0] = tiny_schema(" zz: Int")
+    assert cli.main(["--check-api"]) == 1
+    assert "new endpoint from GitHub: DELETE /orgs/{org}/new" in caplog.text
+    assert "new GraphQL field from GitHub: zz: Int of Repository" in caplog.text
+    schema[0] = "type"
+    assert cli.main(["--check-api"]) == 1
+    assert cli.main(["--update-api-snapshot"]) == 1
+    rest[0] = {"paths": {}}
+    assert cli.main(["--check-api"]) == 1
+    assert cli.main(["--update-api-snapshot"]) == 1
+    github.RESULTS.clear()
+
+
+def test_downloads_are_capped_and_parsed() -> None:
+    """REQ-030, REQ-031: downloads stop at their size cap; the description
+    must be a JSON object and the schema UTF-8 text."""
+
+    def answer(*_: Any, **__: Any) -> Response:
+        return Response(b"[]")
+
+    with mock.patch("urllib.request.urlopen", side_effect=answer):
+        assert apicheck.download("https://x", 2) == b"[]"
+        with pytest.raises(ValueError, match="larger"):
+            apicheck.download("https://x", 1)
+        with pytest.raises(ValueError, match="JSON object"):
+            apicheck.download_description()
+        assert apicheck.download_schema() == "[]"
+    with mock.patch("urllib.request.urlopen", return_value=Response(b'{"a": 1}')):
+        assert apicheck.download_description() == {"a": 1}
+
+
+def test_description_edges() -> None:
+    """REQ-030: $refs, nesting, arrays and odd content in the description."""
+    spec: dict[str, Any] = {
+        "loop": {"$ref": "#/loop"},
+        "s": {"properties": {"x": {}}},
+        "paths": {
+            "/user": {
+                "get": {
+                    "responses": {
+                        "200": {
+                            "content": {
+                                "text/plain": {
+                                    "schema": {
+                                        "properties": {
+                                            "security_and_analysis": {"$ref": "#/s"}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "put": "odd",
+                "patch": {"x-github": {"category": "activity"}},
+                "delete": {"x-github": "odd"},
+            },
+            "/user/x": "odd",
+            "/gists": {"put": {"x-github": {"category": "gists"}}},
+        },
+    }
+    for node, message in (
+        ({"$ref": 1}, "unsupported"),
+        ({"$ref": "#/nothing/here"}, "unresolved"),
+        ({"$ref": "#/loop"}, "too long"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            apicheck.resolve(spec, node)
+    with pytest.raises(ValueError, match="too deep"):
+        apicheck.properties(spec, {}, depth=17)
+    assert apicheck.properties(spec, {"items": {"$ref": "#/s"}}) == {"x": {}}
+    assert apicheck.json_schema(spec, None) is None
+    assert apicheck.answer_fields(spec, "/user") == [
+        "security_and_analysis",
+        "security_and_analysis.x",
+    ]
+    with pytest.raises(ValueError, match="no GET"):
+        apicheck.answer_fields(spec, "/nowhere")
+    assert apicheck.watched_endpoints(spec) == []
+
+
+def test_graphql_schema_language_is_read() -> None:
+    """REQ-031: descriptions, arguments, defaults, directives, extensions and
+    definitions without fields all read; a broken schema is refused."""
+    text = '''
+    schema { query: Query }
+    scalar DateTime
+    enum E { A B }
+    union U = A | B
+    directive @d(x: Int = 1) on FIELD
+    """Block "quoted" text."""
+    type Repository implements Node & X @key(fields: "id") {
+      "Its ID." id: ID!
+      f(a: Int = 1, "Doc." b: [String!]! = ["x"] @deprecated, c: In = {k: 1}): [S]!
+        @deprecated(reason: "no") @other
+    }
+    extend type Repository { g: Int }
+    input UpdateRepositoryInput { x: String = "y" }
+    type Mutation {
+      updateRepository(input: UpdateRepositoryInput!): P
+      updateOrganizationThing: Boolean
+      deleteRepository(input: UpdateRepositoryInput!): P
+    }
+    '''
+    types = apicheck.schema_types(text)
+    assert types["Repository"] == {
+        "id": ("ID!", {}),
+        "f": ("[S]!", {"a": "Int", "b": "[String!]!", "c": "In"}),
+        "g": ("Int", {}),
+    }
+    with (
+        mock.patch.object(apicheck, "WATCHED_ROOT_TYPES", ("Repository",)),
+        mock.patch.object(apicheck, "WATCHED_TYPES", ()),
+    ):
+        snapshot = apicheck.build_graphql_snapshot(text)
+    assert snapshot["mutations"] == {
+        "updateOrganizationThing": [],
+        "updateRepository": ["x: String"],
+    }
+    with pytest.raises(ValueError, match="no GraphQL type"):
+        apicheck.build_graphql_snapshot(text)
+    for broken, message in (
+        ("type T { a }", "has no type"),
+        ("type T { a: [Int }", "want ']'"),
+        ("type T { a: Int", "ends early"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            apicheck.schema_types(broken)
+
+
+def test_snapshot_comparisons_name_each_change() -> None:
+    """REQ-030, REQ-031: every endpoint, field, type and mutation added or gone."""
+    old = {"endpoints": ["PUT /a"], "fields": {"/r": ["x"]}, "bodies": {}}
+    new = {
+        "endpoints": ["PUT /b"],
+        "fields": {"/r": ["y"]},
+        "bodies": {"PUT /b": ["z"]},
+    }
+    assert apicheck.compare(old, new) == [
+        "new endpoint from GitHub: PUT /b",
+        "endpoint gone from GitHub: PUT /a",
+        "new field from GitHub: y in /r",
+        "field gone from GitHub: x in /r",
+        "new body field from GitHub: z in PUT /b",
+    ]
+    was = {"types": {"T": ["a: Int"], "Old": []}, "mutations": {"m": ["i: Int"]}}
+    now = {"types": {"T": ["b: Int"], "New": []}, "mutations": {}}
+    assert apicheck.compare_graphql(was, now) == [
+        "new GraphQL type from GitHub: New",
+        "GraphQL type gone from GitHub: Old",
+        "new GraphQL field from GitHub: b: Int of T",
+        "GraphQL field gone from GitHub: a: Int of T",
+        "GraphQL mutation gone from GitHub: m",
+    ]
+
+
+def test_live_answers_matched_to_templates() -> None:
+    """REQ-029: {path} takes the rest, the most literal template wins, and
+    answer keys come from objects and lists of objects."""
+    templates = ["/repos/{owner}/{repo}/contents/{path}", "/repos/{owner}/{repo}/{x}"]
+    assert apicheck.match("/repos/o/r/contents/a/b", templates) == templates[0]
+    assert apicheck.match("/repos/o/r/contents", templates[::-1]) == templates[1]
+    best = ["/repos/{owner}/r", "/repos/{owner}/{repo}"]
+    assert apicheck.match("/repos/o/r", best) == best[0]
+    assert apicheck.answer_keys([{"a": 1}, 2]) == {"a"}
+    assert apicheck.answer_keys("x") == set()
+    assert apicheck.answer_keys({"security_and_analysis": {"b": {}}}) == {
+        "security_and_analysis",
+        "security_and_analysis.b",
+    }
+    apicheck.reset()
+    apicheck.note_fields("/nowhere", {"a": 1})
+    apicheck.note_fields("/nowhere", {"a": 1})
+    assert not apicheck.UNKNOWN
+    apicheck.reset()

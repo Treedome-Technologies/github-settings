@@ -1,31 +1,43 @@
 """
 orgs
 
-Organization settings for github-settings: what to apply and the read-only
-checks.
+Organization settings for github-settings: what to apply, the org's code
+security configuration, and the read-only checks.
 """
 
+import json
 from typing import Any
 from urllib.parse import quote
 
 from github_settings import policy
 from github_settings.github import (
+    ORG_BANNER_QUERY,
+    ORG_DOMAINS_QUERY,
+    ORG_IP_ALLOW_LIST_QUERY,
+    ORG_NOTIFICATION_QUERY,
+    ORG_SAML_QUERY,
     PACKAGE_TYPES,
     RUN,
     Api,
     ApiError,
     Audit,
+    Skip,
     Step,
     absent,
-    by_hand,
+    connection,
     diff,
     fields,
+    graphql_node,
     heading,
+    hook_problems,
     item,
     limit_found,
+    listed,
     names,
     paged,
+    preferences,
     run_audits,
+    run_steps,
     secret_names,
     section,
     unallowed_packages,
@@ -42,13 +54,25 @@ BUDGETS_LABEL = "budgets"
 PUSH_LINK_LABEL = "push protection resource link"
 PUSH_LINK_PAGE = "Advanced Security → Global settings"
 MEMBERSHIP_LABEL = "your public membership"
-DEFAULT_CONFIGURATION_LABEL = "default code security configuration for new repos"
+CONFIGURATION_LABEL = "code security configuration"
+COPILOT_REVIEW_LABEL = "Copilot code review policy"
+OIDC_LABEL = "OIDC subject claim"
+
+# GitHub's API can only set the org's immutable OIDC subject with a custom
+# claim template: there's no "use the default" switch for orgs, and no way to
+# remove a template (REST description, 2026-12-05).
+OIDC_BY_HAND = (
+    "the API can't set this without a custom claim template: change it by hand "
+    "(Settings → Actions → OIDC)"
+)
 
 # The org check only the app run can read: GitHub lists fine-grained tokens
 # with org access only to GitHub Apps.
 APP_ONLY_TOKENS_LABEL = (
     "fine-grained tokens and requests with org access: only allowed_tokens (app run)"
 )
+# GitHub doesn't let GitHub Apps read the org's Copilot code review policy.
+APP_UNREADABLE = "checked by the terminal run (GitHub Apps can't read it)"
 
 # A new budget's fixed fields: org-wide and per product, as product_budgets()
 # matches them; the policy gives the amount and alerting.
@@ -58,39 +82,22 @@ BUDGET_NEW = {
     "budget_type": "ProductPricing",
 }
 
+# The enforcement the org's code security configuration keeps, so repos can't
+# override it (REQ-019).
+ENFORCED = {"enforcement": "enforced"}
+
 # Browser-only org settings (the policy's [org.manual_settings]) that aren't
 # on the Member privileges page, with the page each is on.
 ORG_MANUAL_PAGES = {"two_factor_requirement_enabled": "Authentication security"}
 
-# Settings no API can read, as "page → setting" (the policy's [org.by_hand]
-# and [org.preferences] keys), in the order of GitHub's org settings sidebar.
-ORG_CHECKLIST = (
-    "Member privileges → App access requests → who can request apps",
-    "Member privileges → GitHub Apps → Allow repository admins to install GitHub "
-    "Apps for their repositories",
-    "Moderation → Moderators → moderators",
-    "Discussions → Enable discussions for this organization",
-    "Authentication security → Only allow secure two-factor methods",
-    "Advanced Security → Global settings → Copilot Autofix",
-    "Third-party access → OAuth application policy → Third-party application "
-    "access policy",
-    "Third-party access → Personal access tokens → fine-grained tokens",
-    "Third-party access → Personal access tokens → maximum lifetime",
-    "Third-party access → Personal access tokens → Active tokens and Pending requests",
-)
-ORG_PREFERENCES = (
-    "Member privileges → commit comments",
-    "Member privileges → projects base permission",
-    "Member privileges → sponsors updates",
-    "Repository → General → default labels",
-    "Repository → topics",
-    "Packages → default package settings",
-    "Pages → verified domains",
-    "Advanced Security → Global settings → Grouped security updates",
-    "Advanced Security → Global settings → Dependabot on Actions runners",
-    "Advanced Security → Global settings → Recommend the extended query suite for "
-    "repositories enabling default setup",
-    "Audit log → display IP addresses",
+# Org secrets and variables, as (path under /orgs/ORG, list key).
+SECRET_KINDS = (
+    ("actions/secrets", "secrets"),
+    ("dependabot/secrets", "secrets"),
+    ("codespaces/secrets", "secrets"),
+    ("agents/secrets", "secrets"),
+    ("actions/variables", "variables"),
+    ("agents/variables", "variables"),
 )
 
 ######################################################################################
@@ -112,30 +119,6 @@ def admin_orgs(api: Api) -> list[str]:
     """
     memberships = api("GET", "/user/memberships/orgs?state=active&per_page=100") or []
     return [m["organization"]["login"] for m in memberships if m["role"] == "admin"]
-
-
-def default_configuration_ok(api: Api, org: str) -> bool:
-    """
-    default_configuration_ok
-
-    Tells whether the policy's default_security_configuration is the default
-    for the new repos it names.
-
-    Args:
-        api (callable): The API function from make_api.
-        org (str): Organization login.
-
-    Returns:
-        bool: True if it is the default for those (or all) new repos.
-    """
-    pol = policy.POLICY["org"]
-    defaults = api("GET", f"/orgs/{org}/code-security/configurations/defaults") or []
-    return any(
-        d.get("configuration", {}).get("name") == pol["default_security_configuration"]
-        # "all" covers the wanted repos too.
-        and d.get("default_for_new_repos") in (pol["default_configuration_for"], "all")
-        for d in defaults
-    )
 
 
 def manual_labels() -> list[tuple[str, str, Any]]:
@@ -163,8 +146,8 @@ def org_plan(org: str, me: str = "") -> list[Step]:
     """
     org_plan
 
-    Lists the org-wide settings to apply, in order. Each one is read back from
-    the same path, so the report can compare it.
+    Lists the org-wide managed settings to apply, in order. Each one is read
+    back from the same path, so the report can compare it.
 
     Args:
         org (str): Organization login.
@@ -174,15 +157,21 @@ def org_plan(org: str, me: str = "") -> list[Step]:
 
     Returns:
         list[tuple[str, str, str, dict | bool]]: (label, method, path, body);
-        TOGGLE turns the membership public (PUT) or private (DELETE).
+        TOGGLE turns the membership public (PUT) or private (DELETE); BUDGETS,
+        CONFIG, DEPENDABOT and OIDC are worked out by org_check and
+        org_change; a SKIP step only prints a skip line.
     """
     pol = policy.POLICY["org"]
     base = f"/orgs/{org}"
     actions = f"{base}/actions/permissions"
+    sources = pol["allowed_action_sources"]
+    patterns = {
+        p.replace("{owner}", org).replace("{me}", me or org)
+        for p in sources["patterns_allowed"]
+    }
     # In the order of GitHub's org pages: Member privileges, People, Billing
     # and licensing, Repository, Actions → General (policy, retention, fork PRs,
-    # token), Actions → Runners, Advanced Security. BUDGETS steps match the
-    # org's budgets by product (see budget_problems and apply_budgets).
+    # token), Actions → Runners, Advanced Security, Copilot, Moderation.
     membership = [
         (
             MEMBERSHIP_LABEL,
@@ -207,6 +196,25 @@ def org_plan(org: str, me: str = "") -> list[Step]:
             {"enforced_repositories": pol["immutable_releases"]},
         ),
         ("Actions permissions", "PUT", actions, pol["actions"]),
+        (
+            (
+                "allowed action sources",
+                "PUT",
+                f"{actions}/selected-actions",
+                {
+                    "github_owned_allowed": sources["github_owned_allowed"],
+                    "verified_allowed": sources["verified_allowed"],
+                    "patterns_allowed": sorted(patterns),
+                },
+            )
+            if pol["actions"]["allowed_actions"] == "selected"
+            else (
+                "allowed action sources",
+                "SKIP",
+                "",
+                'used only when actions.allowed_actions is "selected"',
+            )
+        ),
         (
             "Actions logs and artifacts retention",
             "PUT",
@@ -238,6 +246,21 @@ def org_plan(org: str, me: str = "") -> list[Step]:
             {"enabled_repositories": pol["self_hosted_runners"]},
         ),
         (
+            OIDC_LABEL,
+            "OIDC",
+            f"{base}/actions/oidc/customization/sub",
+            {
+                "use_default": pol["oidc_default_subject"],
+                "use_immutable_subject": pol["oidc_immutable_subject"],
+            },
+        ),
+        (
+            CONFIGURATION_LABEL,
+            "CONFIG",
+            f"{base}/code-security/configurations",
+            pol["code_security_configuration"],
+        ),
+        (
             PUSH_LINK_LABEL,
             "PATCH",
             base,
@@ -247,6 +270,63 @@ def org_plan(org: str, me: str = "") -> list[Step]:
                 ]
             },
         ),
+        ("AI Scan", "PATCH", f"{base}/code-scanning/ai-scan", pol["ai_scan"]),
+        (
+            "Dependabot repository access",
+            "DEPENDABOT",
+            f"{base}/dependabot/repository-access",
+            pol["dependabot_repository_access"],
+        ),
+        (
+            "Copilot cloud agent repository access",
+            "PUT",
+            f"{base}/copilot/coding-agent/permissions",
+            {"enabled_repositories": pol["copilot_cloud_agent_repos"]},
+        ),
+        (
+            COPILOT_REVIEW_LABEL,
+            "PUT",
+            f"{base}/copilot/policies/code-review",
+            pol["copilot_code_review"],
+        ),
+        (
+            "pull request creation cap",
+            "PATCH",
+            f"{base}/interaction-limits/pulls/creation-cap",
+            pol["pr_creation_cap"],
+        ),
+    ]
+
+
+def org_preference_plan(org: str) -> list[Step]:
+    """
+    org_preference_plan
+
+    Lists the org's preferences the API can change, as steps like org_plan()'s.
+
+    Args:
+        org (str): Organization login.
+
+    Returns:
+        list[tuple[str, str, str, dict]]: (label, method, path, body); PUTS
+        puts each body of its {path: body} map.
+    """
+    cache = policy.POLICY["org"]["actions_cache"]
+    base = f"/organizations/{org}/actions/cache"
+    return [
+        (
+            "Actions cache retention and storage limits",
+            "PUTS",
+            "",
+            {
+                f"{base}/retention-limit": {
+                    "max_cache_retention_days": cache["max_cache_retention_days"]
+                },
+                f"{base}/storage-limit": {
+                    "max_cache_size_gb": cache["max_cache_size_gb"]
+                },
+            },
+        )
     ]
 
 
@@ -365,17 +445,427 @@ def apply_budgets(api: Api, path: str) -> list[str]:
     return failed
 
 
+def configuration_body() -> dict[str, Any]:
+    """
+    configuration_body
+
+    The org's code security configuration as the policy gives it, enforced:
+    its name, description and feature fields.
+
+    Returns:
+        dict: The body to create or update the configuration with.
+    """
+    pol = policy.POLICY["org"]["code_security_configuration"]
+    return {k: v for k, v in pol.items() if k != "default_for_new_repos"} | ENFORCED
+
+
+def find_configuration(api: Api, org: str, name: str) -> dict[str, Any] | None:
+    """
+    find_configuration
+
+    Finds one of the org's code security configurations by name.
+
+    Args:
+        api (callable): The API function from make_api.
+        org (str): Organization login.
+        name (str): The configuration's name.
+
+    Returns:
+        dict | None: The configuration, or None when the org has none by that name.
+    """
+    configs = api("GET", f"/orgs/{org}/code-security/configurations?per_page=100")
+    return next((c for c in configs or [] if c.get("name") == name), None)
+
+
+def default_for(api: Api, org: str, config_id: Any) -> str:
+    """
+    default_for
+
+    Tells which new repos a configuration is the default for.
+
+    Args:
+        api (callable): The API function from make_api.
+        org (str): Organization login.
+        config_id: The configuration's ID.
+
+    Returns:
+        str: "all", "public", "private_and_internal", or "none".
+    """
+    defaults = api("GET", f"/orgs/{org}/code-security/configurations/defaults") or []
+    return str(
+        next(
+            (
+                d.get("default_for_new_repos")
+                for d in defaults
+                if (d.get("configuration") or {}).get("id") == config_id
+            ),
+            "none",
+        )
+    )
+
+
+def configuration_problems(api: Api, org: str) -> list[str]:
+    """
+    configuration_problems
+
+    Compares the org's code security configuration with the policy: that it
+    exists, its fields, that it's enforced, and which new repos it's the
+    default for.
+
+    Args:
+        api (callable): The API function from make_api.
+        org (str): Organization login.
+
+    Returns:
+        list[str]: What differs.
+    """
+    body = configuration_body()
+    config = find_configuration(api, org, body["name"])
+    if config is None:
+        return [f"no configuration named {body['name']!r}"]
+    found = diff({k: v for k, v in body.items() if k != "name"}, config)
+    want = policy.POLICY["org"]["code_security_configuration"]["default_for_new_repos"]
+    have = default_for(api, org, config.get("id"))
+    found += diff({"default_for_new_repos": want}, {"default_for_new_repos": have})
+    return found
+
+
+def apply_configuration(api: Api, org: str) -> list[str]:
+    """
+    apply_configuration
+
+    Creates the org's code security configuration when it's missing, updates
+    the fields that differ, keeps it enforced, and makes it the default for
+    the new repos the policy names (REQ-018, REQ-019). Repos attach to it in
+    their own step.
+
+    Args:
+        api (callable): The API function from make_api.
+        org (str): Organization login.
+
+    Returns:
+        list[str]: Nothing: GitHub's refusals raise.
+
+    Raises:
+        ApiError: If GitHub refuses a change, or its answer lacks the
+            configuration's ID.
+    """
+    path = f"/orgs/{org}/code-security/configurations"
+    body = configuration_body()
+    config = find_configuration(api, org, body["name"])
+    if config is None:
+        config = api("POST", path, body)
+    elif diff(body, config):
+        config = api("PATCH", f"{path}/{config['id']}", body) or config
+    if not isinstance(config, dict) or "id" not in config:
+        raise ApiError(0, "GitHub's answer has no configuration id")
+    want = policy.POLICY["org"]["code_security_configuration"]["default_for_new_repos"]
+    api("PUT", f"{path}/{config['id']}/defaults", {"default_for_new_repos": want})
+    return []
+
+
+def dependabot_problems(api: Api, path: str, body: dict[str, Any]) -> list[str]:
+    """
+    dependabot_problems
+
+    Compares which repos Dependabot may read with the policy: the default
+    level, and only the private repos in allowed_dependabot_repos.
+
+    Args:
+        api (callable): The API function from make_api.
+        path (str): /orgs/ORG/dependabot/repository-access.
+        body (dict): The policy's dependabot_repository_access.
+
+    Returns:
+        list[str]: What differs.
+    """
+    found = api("GET", path) or {}
+    repos = [r["full_name"] for r in found.get("accessible_repositories") or []]
+    allowed = policy.POLICY["org"]["allowed_dependabot_repos"]
+    return diff(body, found) + unexpected(repos, allowed)
+
+
+def apply_dependabot(api: Api, path: str, body: dict[str, Any]) -> list[str]:
+    """
+    apply_dependabot
+
+    Sets the default level of Dependabot's repository access, and removes
+    the repos allowed_dependabot_repos doesn't list.
+
+    Args:
+        api (callable): The API function from make_api.
+        path (str): /orgs/ORG/dependabot/repository-access.
+        body (dict): The policy's dependabot_repository_access.
+
+    Returns:
+        list[str]: Nothing: GitHub's refusals raise.
+    """
+    api("PUT", f"{path}/default-level", body)
+    allowed = set(policy.POLICY["org"]["allowed_dependabot_repos"])
+    found = api("GET", path) or {}
+    remove = [
+        r["id"]
+        for r in found.get("accessible_repositories") or []
+        if r["full_name"] not in allowed
+    ]
+    if remove:
+        api("PATCH", path, {"repository_ids_to_remove": remove})
+    return []
+
+
+def oidc_problems(api: Api, path: str, want: dict[str, Any]) -> list[str]:
+    """
+    oidc_problems
+
+    Compares the org's OIDC subject claim with the policy. With no custom
+    template GitHub answers 404: its default claim, without immutable IDs.
+
+    Args:
+        api (callable): The API function from make_api.
+        path (str): /orgs/ORG/actions/oidc/customization/sub.
+        want (dict): use_default and use_immutable_subject.
+
+    Returns:
+        list[str]: What differs, with any custom template's claim keys.
+    """
+    custom = absent(api, path)
+    current = {
+        "use_default": custom is None,
+        "use_immutable_subject": bool((custom or {}).get("use_immutable_subject")),
+    }
+    found = diff(want, current)
+    if found and custom is not None:
+        found.append(f"include_claim_keys: {custom.get('include_claim_keys')}")
+    return found
+
+
+def org_check(api: Api, org: str, step: Step) -> list[str]:
+    """
+    org_check
+
+    Reads one planned org setting's current state and compares it with the plan.
+
+    Args:
+        api (callable): The API function from make_api.
+        org (str): Organization login.
+        step (Step): (label, method, path, body).
+
+    Returns:
+        list[str]: Differences; empty when the setting matches.
+
+    Raises:
+        Skip: For a setting GitHub Apps can't read, in the app run.
+    """
+    label, method, path, body = step
+    if method == "BUDGETS":
+        return budget_problems(api, path)
+    if method == "TOGGLE":
+        return diff({"public": body}, {"public": is_public_member(api, path)})
+    if method == "CONFIG":
+        return configuration_problems(api, org)
+    if method == "DEPENDABOT":
+        return dependabot_problems(api, path, body)
+    if method == "OIDC":
+        return oidc_problems(api, path, body)
+    if method == "PUTS":
+        return [d for sub, want in body.items() for d in diff(want, api("GET", sub))]
+    if label == COPILOT_REVIEW_LABEL:
+        if RUN["app"]:
+            raise Skip(APP_UNREADABLE)
+        current = api("GET", path) or {}
+        return diff(body, {"state": current.get("configured_state")})
+    found = diff(body, current := api("GET", path))
+    link = "secret_scanning_push_protection_custom_link"
+    if (
+        label == PUSH_LINK_LABEL
+        and not policy.POLICY["org"]["push_protection_custom_link"]
+        and (left := fields(current, empty=[link]))
+    ):
+        # --apply turns the link off but can't clear its URL.
+        found += [*left, f"clear it by hand: Settings → {PUSH_LINK_PAGE}"]
+    return found
+
+
+def org_change(api: Api, org: str, step: Step) -> list[str]:
+    """
+    org_change
+
+    Applies one planned org setting.
+
+    Args:
+        api (callable): The API function from make_api.
+        org (str): Organization login.
+        step (Step): (label, method, path, body).
+
+    Returns:
+        list[str]: What's still wrong: a budget product that failed, or an
+        OIDC claim the API can't set.
+    """
+    _, method, path, body = step
+    if method == "BUDGETS":
+        return apply_budgets(api, path)
+    if method == "CONFIG":
+        return apply_configuration(api, org)
+    if method == "DEPENDABOT":
+        return apply_dependabot(api, path, body)
+    if method == "OIDC":
+        found = oidc_problems(api, path, body)
+        return [*found, OIDC_BY_HAND] if found else []
+    if method == "TOGGLE":
+        api("PUT" if body else "DELETE", path)
+    elif method == "PUTS":
+        for sub, want in body.items():
+            api("PUT", sub, want)
+    else:
+        api(method, path, body)
+    return []
+
+
+def org_node(api: Api, document: str, org: str) -> dict[str, Any]:
+    """
+    org_node
+
+    Reads org settings only GitHub's GraphQL API can read, with one of the
+    tool's organization queries.
+
+    Args:
+        api (callable): The API function from make_api.
+        document (str): The query.
+        org (str): Organization login.
+
+    Returns:
+        dict: The organization fields the query asks for.
+    """
+    return graphql_node(api, document, {"login": org}, "organization")
+
+
+def ip_allow_list_problems(api: Api, org: str) -> list[str]:
+    """
+    ip_allow_list_problems
+
+    Checks the org's IP allow lists: off, for people and for installed apps,
+    or on with only allowed_ip_entries.
+
+    Args:
+        api (callable): The API function from make_api.
+        org (str): Organization login.
+
+    Returns:
+        list[str]: Entries not allowlisted while a list is on.
+    """
+    found = org_node(api, ORG_IP_ALLOW_LIST_QUERY, org)
+    if "ENABLED" not in (
+        found.get("ipAllowListEnabledSetting"),
+        found.get("ipAllowListForInstalledAppsEnabledSetting"),
+    ):
+        return []
+    entries = connection(found.get("ipAllowListEntries"), "name")
+    return unexpected(entries, policy.POLICY["org"]["allowed_ip_entries"])
+
+
+def secret_repos(api: Api, base: str) -> list[str]:
+    """
+    secret_repos
+
+    Lists, for each org secret and variable shared with selected repos,
+    which repos those are. GitHub answers 409 for one not shared that way,
+    and 404 where the org has no Codespaces.
+
+    Args:
+        api (callable): The API function from make_api.
+        base (str): /orgs/ORG.
+
+    Returns:
+        list[str]: "NAME: OWNER/REPO" entries.
+    """
+    found = []
+    for kind, key in SECRET_KINDS:
+        try:
+            listing = api("GET", f"{base}/{kind}?per_page=100") or {}
+        except ApiError as err:
+            if err.status == 404 and kind == "codespaces/secrets":
+                continue
+            raise
+        for entry in listing.get(key, []):
+            if entry.get("visibility") != "selected":
+                continue
+            name = quote(entry["name"], safe="")
+            try:
+                repos = paged(
+                    api,
+                    f"{base}/{kind}/{name}/repositories?per_page=100",
+                    "repositories",
+                )
+            except ApiError as err:
+                if err.status != 409:
+                    raise
+                repos = []
+            found += [f"{entry['name']}: {r['full_name']}" for r in repos]
+    return found
+
+
+def actions_repos(api: Api, base: str) -> list[str]:
+    """
+    actions_repos
+
+    Lists the repos allowed to run Actions when the org limits them to
+    selected repos.
+
+    Args:
+        api (callable): The API function from make_api.
+        base (str): /orgs/ORG.
+
+    Returns:
+        list[str]: OWNER/REPO names.
+
+    Raises:
+        Skip: When Actions isn't limited to selected repos (GitHub answers 409).
+    """
+    try:
+        repos = paged(
+            api, f"{base}/actions/permissions/repositories?per_page=100", "repositories"
+        )
+    except ApiError as err:
+        if err.status == 409:
+            raise Skip('Actions isn\'t limited to "selected" repos') from None
+        raise
+    return [r["full_name"] for r in repos]
+
+
+def content_exclusions(api: Api, base: str) -> list[str]:
+    """
+    content_exclusions
+
+    Lists the paths Copilot is told to ignore, across the org's repos.
+
+    Args:
+        api (callable): The API function from make_api.
+        base (str): /orgs/ORG.
+
+    Returns:
+        list[str]: The paths (a rule that isn't a plain path, as JSON).
+    """
+    found = api("GET", f"{base}/copilot/content_exclusion") or {}
+    return [
+        p if isinstance(p, str) else json.dumps(p, sort_keys=True)
+        for paths in found.values()
+        for p in paths or []
+    ]
+
+
 def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
     """
     org_audits
 
     Lists the org's read-only checks: browser-only settings, people without
-    secure two-factor authentication, webhooks, and the people, secrets, apps
+    secure two-factor authentication, webhooks, runners, Copilot policies, the
+    Enterprise features read through GraphQL, and the people, secrets, apps
     and blocks, checked against the allowlists.
 
     Args:
         api (callable): The API function from make_api.
         org (str): Organization login.
+        me (str): The token user's login.
 
     Returns:
         list[tuple[str, callable]]: (label, check), as for run_audits.
@@ -390,8 +880,9 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
         return settings
 
     # In the order of GitHub's org pages: People, then the settings sidebar
-    # (Member privileges, Moderation, Repository, Webhooks, Authentication
-    # security, Secrets and variables, GitHub Apps).
+    # (Member privileges, Moderation, Repository, Actions, Webhooks, Copilot,
+    # Authentication security, Advanced Security, Secrets and variables,
+    # GitHub Apps, Verified domains).
     manual = [
         (key, (label, lambda key=key, want=want: diff({key: want}, current())))
         for label, key, want in manual_labels()
@@ -400,26 +891,33 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
     # ORG_MANUAL_PAGES holds the ones on other pages: two-factor, on Authentication
     # security.
     authentication = [entry for key, entry in manual if key in ORG_MANUAL_PAGES]
-    audits = [
+    audits: list[Audit] = [
         (
             "owners: only you and allowed_owners",
             lambda: unexpected(
                 names(api, f"{base}/members?role=admin&per_page=100"),
-                {me, *pol["allowed_owners"]},
+                [me, *pol["allowed_owners"]],
             ),
         ),
         (
             "members: only allowed_members",
             lambda: unexpected(
                 names(api, f"{base}/members?role=member&per_page=100"),
-                set(pol["allowed_members"]),
+                pol["allowed_members"],
+            ),
+        ),
+        (
+            "public members: only you and allowed_public_members",
+            lambda: unexpected(
+                names(api, f"{base}/public_members?per_page=100"),
+                [me, *pol["allowed_public_members"]],
             ),
         ),
         (
             "outside collaborators: only allowed_outside_collaborators",
             lambda: unexpected(
                 names(api, f"{base}/outside_collaborators?per_page=100"),
-                set(pol["allowed_outside_collaborators"]),
+                pol["allowed_outside_collaborators"],
             ),
         ),
         (
@@ -429,22 +927,19 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
                     i.get("login") or i.get("email") or "?"
                     for i in paged(api, f"{base}/invitations?per_page=100")
                 ],
-                set(pol["allowed_invites"]),
+                pol["allowed_invites"],
             ),
         ),
         (
             "teams: only allowed_teams",
             lambda: unexpected(
-                names(api, f"{base}/teams?per_page=100", "slug"),
-                set(pol["allowed_teams"]),
+                names(api, f"{base}/teams?per_page=100", "slug"), pol["allowed_teams"]
             ),
         ),
         (
             "organization roles: only allowed_role_holders (Settings → Organization "
             "roles)",
-            lambda: unexpected(
-                role_holders(api, org), set(pol["allowed_role_holders"])
-            ),
+            lambda: unexpected(role_holders(api, org), pol["allowed_role_holders"]),
         ),
     ]
     audits += privileges
@@ -452,8 +947,7 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
         (
             "blocked users: only allowed_blocked_users",
             lambda: unexpected(
-                names(api, f"{base}/blocks?per_page=100"),
-                set(pol["allowed_blocked_users"]),
+                names(api, f"{base}/blocks?per_page=100"), pol["allowed_blocked_users"]
             ),
         ),
         (
@@ -471,13 +965,74 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
             ),
         ),
         (
-            "org webhooks: only allowed_webhooks",
+            "org rulesets: only allowed_org_rulesets",
             lambda: unexpected(
-                [
-                    h["config"].get("url", h["name"])
-                    for h in paged(api, f"{base}/hooks?per_page=100")
-                ],
-                set(pol["allowed_webhooks"]),
+                [r["name"] for r in api("GET", f"{base}/rulesets") or []],
+                pol["allowed_org_rulesets"],
+            ),
+        ),
+        (
+            "repos allowed to run Actions: only allowed_actions_repos",
+            lambda: unexpected(actions_repos(api, base), pol["allowed_actions_repos"]),
+        ),
+        (
+            "Actions policies: only allowed_actions_policies",
+            lambda: unexpected(
+                listed(api, f"{base}/actions/policies", "policies"),
+                pol["allowed_actions_policies"],
+            ),
+        ),
+        (
+            "self-hosted runners and runner groups: only allowed_runners and "
+            "allowed_runner_groups",
+            lambda: (
+                unexpected(
+                    listed(api, f"{base}/actions/runners", "runners"),
+                    pol["allowed_runners"],
+                )
+                + unexpected(
+                    [
+                        g["name"]
+                        for g in (
+                            api("GET", f"{base}/actions/runner-groups?per_page=100")
+                            or {}
+                        ).get("runner_groups", [])
+                        # GitHub's own Default group, which every org has.
+                        if not g.get("default")
+                    ],
+                    pol["allowed_runner_groups"],
+                )
+            ),
+        ),
+        (
+            "GitHub-hosted larger runners and network configurations: only "
+            "allowed_hosted_runners",
+            lambda: unexpected(
+                listed(api, f"{base}/actions/hosted-runners", "runners")
+                + listed(
+                    api,
+                    f"{base}/settings/network-configurations",
+                    "network_configurations",
+                ),
+                pol["allowed_hosted_runners"],
+            ),
+        ),
+        (
+            "org webhooks: only allowed_webhooks, each verifying TLS",
+            lambda: hook_problems(
+                paged(api, f"{base}/hooks?per_page=100"), pol["allowed_webhooks"]
+            ),
+        ),
+        (
+            "Copilot policies (change by hand: Settings → Copilot → Policies)",
+            lambda: diff(
+                pol["copilot_policies"], api("GET", f"{base}/copilot/billing")
+            ),
+        ),
+        (
+            "Copilot content exclusion: only allowed_content_exclusions",
+            lambda: unexpected(
+                content_exclusions(api, base), pol["allowed_content_exclusions"]
             ),
         ),
     ]
@@ -487,7 +1042,7 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
             "members without two-factor authentication: only allowed_without_2fa",
             lambda: unexpected(
                 names(api, f"{base}/members?filter=2fa_disabled&per_page=100"),
-                set(pol["allowed_without_2fa"]),
+                pol["allowed_without_2fa"],
             ),
         ),
         (
@@ -495,24 +1050,41 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
             "allowed_insecure_2fa",
             lambda: unexpected(
                 names(api, f"{base}/members?filter=2fa_insecure&per_page=100"),
-                set(pol["allowed_insecure_2fa"]),
+                pol["allowed_insecure_2fa"],
             ),
         ),
         (
-            "secrets (Actions, Dependabot, Codespaces): only allowed_secrets",
+            "custom secret patterns: only allowed_secret_patterns",
             lambda: unexpected(
-                secret_names(api, f"{base}/actions/secrets")
-                + secret_names(api, f"{base}/dependabot/secrets")
-                + secret_names(api, f"{base}/codespaces/secrets"),
-                set(pol["allowed_secrets"]),
+                [
+                    p["name"]
+                    for p in api("GET", f"{base}/secret-scanning/custom-patterns") or []
+                ],
+                pol["allowed_secret_patterns"],
             ),
         ),
         (
-            "Actions variables: only allowed_variables",
+            "secrets (Actions, Dependabot, Codespaces, Agents): only allowed_secrets",
             lambda: unexpected(
-                variable_names(api, f"{base}/actions/variables"),
-                set(pol["allowed_variables"]),
+                [
+                    n
+                    for kind in ("actions", "dependabot", "codespaces", "agents")
+                    for n in secret_names(api, f"{base}/{kind}/secrets")
+                ],
+                pol["allowed_secrets"],
             ),
+        ),
+        (
+            "variables (Actions, Agents): only allowed_variables",
+            lambda: unexpected(
+                variable_names(api, f"{base}/actions/variables")
+                + variable_names(api, f"{base}/agents/variables"),
+                pol["allowed_variables"],
+            ),
+        ),
+        (
+            "secrets and variables reaching selected repos: only allowed_secret_repos",
+            lambda: unexpected(secret_repos(api, base), pol["allowed_secret_repos"]),
         ),
         (
             "Dependabot private registries: only allowed_private_registries "
@@ -524,12 +1096,21 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
                         absent(api, f"{base}/private-registries?per_page=100") or {}
                     ).get("configurations", [])
                 ],
-                set(pol["allowed_private_registries"]),
+                pol["allowed_private_registries"],
             ),
         ),
         (
-            "OIDC subject claim (Settings → Actions → OIDC)",
-            lambda: oidc_problems(api, base, pol["oidc_default_subject"]),
+            "OIDC custom property claims: only allowed_oidc_properties",
+            lambda: unexpected(
+                [
+                    p["custom_property_name"]
+                    for p in api(
+                        "GET", f"{base}/actions/oidc/customization/properties/repo"
+                    )
+                    or []
+                ],
+                pol["allowed_oidc_properties"],
+            ),
         ),
     ]
     if RUN["app"]:
@@ -545,7 +1126,7 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
                         )
                         for t in paged(api, f"{base}/{kind}?per_page=100")
                     ],
-                    set(pol["allowed_tokens"]),
+                    pol["allowed_tokens"],
                 ),
             )
         ]
@@ -567,33 +1148,58 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
                     for s in installed_apps(api, org)
                     if api("GET", f"/apps/{s}")["owner"]["login"] != org
                 ],
-                set(pol["allowed_apps"]),
+                pol["allowed_apps"],
+            ),
+        ),
+        (
+            "custom property apps: only allowed_property_apps",
+            lambda: unexpected(
+                [
+                    i["display_name"]
+                    for i in api("GET", f"{base}/properties/installations") or []
+                ],
+                pol["allowed_property_apps"],
+            ),
+        ),
+        (
+            "verified and approved domains: only allowed_domains",
+            lambda: unexpected(
+                connection(
+                    org_node(api, ORG_DOMAINS_QUERY, org).get("domains"), "domain"
+                ),
+                pol["allowed_domains"],
+            ),
+        ),
+        (
+            "IP allow lists: off, or only allowed_ip_entries",
+            lambda: ip_allow_list_problems(api, org),
+        ),
+        (
+            "email notification restriction",
+            lambda: diff(
+                {"notification_restriction": pol["notification_restriction"]},
+                {
+                    "notification_restriction": org_node(
+                        api, ORG_NOTIFICATION_QUERY, org
+                    ).get("notificationDeliveryRestrictionEnabledSetting")
+                    == "ENABLED"
+                },
+            ),
+        ),
+        (
+            "SAML single sign-on",
+            lambda: diff(
+                {"saml": pol["saml"]},
+                {
+                    "saml": org_node(api, ORG_SAML_QUERY, org).get(
+                        "samlIdentityProvider"
+                    )
+                    is not None
+                },
             ),
         ),
     ]
     return audits
-
-
-def oidc_problems(api: Api, base: str, default: bool) -> list[str]:
-    """
-    oidc_problems
-
-    Compares the org's OIDC subject claim with the policy: GitHub's default
-    (no custom template, a 404) or a custom one.
-
-    Args:
-        api (callable): The API function from make_api.
-        base (str): /orgs/ORG.
-        default (bool): Whether GitHub's default is wanted.
-
-    Returns:
-        list[str]: What differs, with any custom template's claim keys.
-    """
-    custom = absent(api, f"{base}/actions/oidc/customization/sub")
-    if (custom is None) == default:
-        return []
-    keys = (custom or {}).get("include_claim_keys")
-    return [f"use_default: want {default!r}, have {custom is None!r} ({keys})"]
 
 
 def role_holders(api: Api, org: str) -> list[str]:
@@ -642,41 +1248,11 @@ def installed_apps(api: Api, org: str) -> list[str]:
     return [i["app_slug"] for i in found.get("installations", [])]
 
 
-def org_rest(api: Api, org: str, me: str = "") -> bool:
-    """
-    org_rest
-
-    Logs an org's Reported, By hand and Preferences sections.
-
-    Args:
-        api (callable): The API function from make_api.
-        org (str): Organization login.
-
-    Returns:
-        bool: True if a reported check failed.
-    """
-    section("Reported")
-    failed = run_audits(org_audits(api, org, me))
-    if RUN["app"]:
-        item("skip", "packages: checked by the terminal run")
-    else:
-        item("skip", f"{APP_ONLY_TOKENS_LABEL}: checked by the daily run")
-    pol = policy.POLICY["org"]
-    return (
-        by_hand(
-            [(k, pol["by_hand"][k]) for k in ORG_CHECKLIST],
-            [(k, pol["preferences"][k]) for k in ORG_PREFERENCES],
-            org_preference_audits(api, org),
-        )
-        or failed
-    )
-
-
 def org_preference_audits(api: Api, org: str) -> list[Audit]:
     """
     org_preference_audits
 
-    Lists an org's readable preferences, from GET /orgs.
+    Lists an org's readable preferences the API can't change.
 
     Args:
         api (callable): The API function from make_api.
@@ -686,11 +1262,12 @@ def org_preference_audits(api: Api, org: str) -> list[Audit]:
         list[tuple[str, callable]]: (label, check), as for run_audits.
     """
     pol = policy.POLICY["org"]
+    base = f"/orgs/{org}"
     settings: dict[str, Any] = {}
 
     def current() -> dict[str, Any]:
         if not settings:
-            settings.update(api("GET", f"/orgs/{org}"))
+            settings.update(api("GET", base))
         return settings
 
     return [
@@ -705,74 +1282,105 @@ def org_preference_audits(api: Api, org: str) -> list[Audit]:
             lambda: diff(pol["privilege_preferences"], current()),
         ),
         (
+            "issue types and fields: only allowed_issue_types and allowed_issue_fields",
+            lambda: (
+                unexpected(
+                    [t["name"] for t in api("GET", f"{base}/issue-types") or []],
+                    pol["allowed_issue_types"],
+                )
+                + unexpected(
+                    [f["name"] for f in api("GET", f"{base}/issue-fields") or []],
+                    pol["allowed_issue_fields"],
+                )
+            ),
+        ),
+        (
             "custom properties: only allowed_custom_properties (Settings → "
             "Repository → Custom properties)",
             lambda: unexpected(
                 [
                     p["property_name"]
-                    for p in api("GET", f"/orgs/{org}/properties/schema") or []
+                    for p in api("GET", f"{base}/properties/schema") or []
                 ],
-                set(pol["allowed_custom_properties"]),
+                pol["allowed_custom_properties"],
+            ),
+        ),
+        (
+            "announcement banner",
+            lambda: diff(
+                {"announcement_banner": pol["announcement_banner"]},
+                {
+                    "announcement_banner": org_node(api, ORG_BANNER_QUERY, org).get(
+                        "announcementBanner"
+                    )
+                    is not None
+                },
             ),
         ),
     ]
+
+
+def settle_org(api: Api, org: str, me: str, apply: bool) -> int:
+    """
+    settle_org
+
+    Checks, or applies, the org's managed settings and preferences, and runs
+    its reported checks.
+
+    Args:
+        api (callable): The API function from make_api.
+        org (str): Organization login.
+        me (str): The token user's login.
+        apply (bool): Change settings instead of only checking them.
+
+    Returns:
+        int: 0 if everything is in place, 1 otherwise.
+    """
+    heading(org, "organization")
+    section("Managed")
+
+    def check(step: Step) -> list[str]:
+        return org_check(api, org, step)
+
+    def change(step: Step) -> list[str]:
+        return org_change(api, org, step)
+
+    failed = run_steps(org_plan(org, me), check, change, apply)
+    if not me:
+        item("skip", f"{MEMBERSHIP_LABEL}: needs your personal account's token too")
+    section("Reported")
+    failed = run_audits(org_audits(api, org, me)) or failed
+    if RUN["app"]:
+        item("skip", "packages: checked by the terminal run")
+    else:
+        item("skip", f"{APP_ONLY_TOKENS_LABEL}: checked by the daily run")
+    failed = (
+        preferences(
+            lambda: (
+                run_steps(org_preference_plan(org), check, change, apply)
+                | run_audits(org_preference_audits(api, org))
+            )
+        )
+        or failed
+    )
+    return 1 if failed else 0
 
 
 def run_org(api: Api, org: str, me: str = "") -> int:
     """
     run_org
 
-    Applies the org-wide settings the API allows, makes the policy's code
-    security configuration the default for new repos, and flags the
-    browser-only settings that still need changing by hand.
+    Applies the org-wide settings the API allows, and checks the rest.
 
     Args:
         api (callable): The API function from make_api.
         org (str): Organization login.
+        me (str): The token user's login.
 
     Returns:
-        int: 0 if everything is applied and nothing is left by hand, 1 otherwise.
+        int: 0 if everything is applied and in place, 1 otherwise.
     """
-    base = f"/orgs/{org}"
-    heading(org, "organization")
-    section("Managed")
-    failed = False
-    for label, method, path, body in org_plan(org, me):
-        try:
-            if method == "BUDGETS":
-                errors = apply_budgets(api, path)
-            elif method == "TOGGLE":
-                api("PUT" if body else "DELETE", path)
-                errors = []
-            else:
-                api(method, path, body)
-                errors = []
-        except ApiError as err:
-            errors = [str(err)]
-        if errors:
-            item("fail", f"{label}: not applied", errors)
-            failed = True
-        else:
-            item("pass", f"{label}: applied")
-    label = DEFAULT_CONFIGURATION_LABEL
-    pol = policy.POLICY["org"]
-    try:
-        configs = api("GET", f"{base}/code-security/configurations") or []
-        wanted = pol["default_security_configuration"]
-        match = next((c for c in configs if c.get("name") == wanted), None)
-        if not match:
-            raise ApiError(404, f"no configuration named {wanted!r}")
-        api(
-            "PUT",
-            f"{base}/code-security/configurations/{match['id']}/defaults",
-            {"default_for_new_repos": pol["default_configuration_for"]},
-        )
-        item("pass", f"{label}: applied")
-    except ApiError as err:
-        item("fail", f"{label}: not applied", [str(err)])
-        failed = True
-    failed = org_rest(api, org, me) or failed
-    return 1 if failed else 0
+    return settle_org(api, org, me, True)
 
 
 def report_org(api: Api, org: str, me: str = "") -> int:
@@ -785,45 +1393,9 @@ def report_org(api: Api, org: str, me: str = "") -> int:
     Args:
         api (callable): The API function from make_api.
         org (str): Organization login.
+        me (str): The token user's login.
 
     Returns:
         int: 0 if everything matches, 1 otherwise.
     """
-    heading(org, "organization")
-    section("Managed")
-    failed = False
-    for label, method, path, body in org_plan(org, me):
-        try:
-            if method == "BUDGETS":
-                found = budget_problems(api, path)
-            elif method == "TOGGLE":
-                found = diff({"public": body}, {"public": is_public_member(api, path)})
-            else:
-                found = diff(body, current := api("GET", path))
-                if (
-                    label == PUSH_LINK_LABEL
-                    and not policy.POLICY["org"]["push_protection_custom_link"]
-                    and (
-                        left := fields(
-                            current,
-                            empty=["secret_scanning_push_protection_custom_link"],
-                        )
-                    )
-                ):
-                    # --apply turns the link off but can't clear its URL.
-                    found += [*left, f"clear it by hand: Settings → {PUSH_LINK_PAGE}"]
-        except ApiError as err:
-            found = [f"can't read ({err})"]
-        item("fail" if found else "pass", label, found)
-        failed = failed or bool(found)
-    if not me:
-        item("skip", f"{MEMBERSHIP_LABEL}: needs your personal account's token too")
-    label = DEFAULT_CONFIGURATION_LABEL
-    try:
-        found = [] if default_configuration_ok(api, org) else ["not the default"]
-    except ApiError as err:
-        found = [f"can't read ({err})"]
-    item("fail" if found else "pass", label, found)
-    failed = failed or bool(found)
-    failed = org_rest(api, org, me) or failed
-    return 1 if failed else 0
+    return settle_org(api, org, me, False)

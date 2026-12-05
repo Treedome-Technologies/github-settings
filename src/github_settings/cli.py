@@ -1,17 +1,16 @@
 """
 github-settings
 
-Applies the owner's baseline security settings to their GitHub organizations and
-repositories through the REST API, checks everything else it can read, and
-lists every setting no API can read, for the organizations, every repo and
-fork, and the personal account. Every setting has a right value, and every one
-prints on every run. Asks for the token at the terminal every run. Safe to
+Checks, and with --apply sets, every setting of the owner's GitHub account,
+the organizations it administers and their repos that GitHub's REST or
+GraphQL API can read, on any plan. Every setting has a right value, and every
+one prints on every run. Asks for the token at the terminal every run. Safe to
 re-run. Never changes a repo's visibility.
 
 The wanted values live in the policy file (policy.toml, schema in
 policy.example.toml), loaded by policy.py; repos.py, orgs.py and account.py
 hold the checks, github.py the API access and output, and apicheck.py the
-API snapshot.
+API snapshots.
 
 Usage:
   github-settings            # check everything (read-only)
@@ -19,8 +18,8 @@ Usage:
   github-settings --apply OWNER/REPO   # apply to that one repo only
   github-settings --ci       # CI: check with GitHub App tokens
   github-settings --policy PATH        # use another policy file
-  github-settings --check-api            # compare GitHub's API description
-  github-settings --update-api-snapshot  # rebuild the API snapshot from it
+  github-settings --check-api            # compare GitHub's published APIs
+  github-settings --update-api-snapshot  # rebuild the API snapshots from them
 """
 
 import argparse
@@ -33,7 +32,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from github_settings import apicheck, policy
-from github_settings.account import personal_account
+from github_settings.account import app_account, personal_account
 from github_settings.github import (
     RUN,
     Api,
@@ -43,6 +42,7 @@ from github_settings.github import (
     left_out,
     log,
     make_api,
+    naming_paths,
     paint,
     summary,
     write_report,
@@ -111,9 +111,9 @@ def get_token() -> str:
     if not interactive:
         raise SystemExit("github-settings needs a terminal to ask for the token")
     token = getpass.getpass(
-        "GitHub admin token (repo, admin:org, user:email, read:public_key, "
-        "read:gpg_key, read:ssh_signing_key, read:user, admin:org_hook, "
-        "read:packages): "
+        "GitHub admin token (repo, admin:org, admin:org_hook, user, "
+        "read:public_key, read:ssh_signing_key, read:gpg_key, read:packages, "
+        "gist, codespace): "
     ).strip()
     if not token:
         raise SystemExit("no token given")
@@ -149,14 +149,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     mode.add_argument(
         "--check-api",
         action="store_true",
-        help="compare GitHub's published REST API description with the API "
-        "snapshot (no token)",
+        help="compare GitHub's published REST API description and GraphQL schema "
+        "with the API snapshots (no token)",
     )
     mode.add_argument(
         "--update-api-snapshot",
         action="store_true",
-        help="rebuild the API snapshot from GitHub's published REST API "
-        "description (no token)",
+        help="rebuild the API snapshots from GitHub's published REST API "
+        "description and GraphQL schema (no token)",
     )
     parser.add_argument(
         "--ci",
@@ -264,8 +264,8 @@ def check_with_app(
 
     The CI run: checks each installation's owner and the repos it can see,
     read-only unless apply is given (allowed by the policy's allow_ci_apply).
-    An app can't read account settings or packages, so a personal account
-    gets a skip line for them instead.
+    An app can't read account settings, so a personal account gets a skip
+    line for each of them instead (REQ-027).
 
     Args:
         pairs (list[tuple[str, str]]): (owner, installation token).
@@ -277,7 +277,10 @@ def check_with_app(
     """
     RUN["app"] = True
     apis = [
-        (owner, make_api(token, writes=True) if apply else make_api(token))
+        (
+            owner,
+            naming_paths(make_api(token, writes=True) if apply else make_api(token)),
+        )
         for owner, token in pairs
     ]
     confirm_not_public(apis)
@@ -299,8 +302,7 @@ def check_with_app(
         if owner not in kinds:
             continue
         if kinds[owner] == "User":
-            heading(owner, "personal account")
-            item("skip", "account settings and packages: checked by the terminal run")
+            app_account(owner)
         else:
             status |= (run_org if apply else report_org)(api, owner, me)
         status |= cover_repos(api, INSTALLATION_REPOS, me, bool(apply), "repositories")
@@ -458,46 +460,64 @@ def apply_one(api: Api, name: str, me: str) -> int:
     return cover_repo(api, info["full_name"], me, True)
 
 
-def fresh_snapshot() -> dict[str, Any] | None:
-    """
-    fresh_snapshot
+# What can go wrong building a snapshot from a download: the request, the
+# size cap, the parse, or a description shaped unlike GitHub's.
+SNAPSHOT_ERRORS = (
+    ApiError,
+    OSError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    KeyError,
+    RecursionError,
+)
 
-    Builds an API snapshot from GitHub's published REST API description,
-    downloaded now without any token. A failure logs a failed line.
+
+def fresh_snapshots() -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """
+    fresh_snapshots
+
+    Builds the REST and GraphQL snapshots from GitHub's published REST API
+    description and GraphQL schema, downloaded now without any token. A
+    failure logs a failed line.
 
     Returns:
-        dict | None: The snapshot, or None if it couldn't be built.
+        tuple[dict, dict] | None: The REST and GraphQL snapshots, or None if
+        either couldn't be built.
     """
     try:
-        return apicheck.build_snapshot(apicheck.download_description())
-    except (
-        ApiError,
-        OSError,
-        ValueError,
-        TypeError,
-        AttributeError,
-        RecursionError,
-    ) as err:
+        rest = apicheck.build_snapshot(apicheck.download_description())
+    except SNAPSHOT_ERRORS as err:
         item("fail", "GitHub's REST API description: can't read", [str(err)])
         return None
+    try:
+        schema = apicheck.build_graphql_snapshot(apicheck.download_schema())
+    except SNAPSHOT_ERRORS as err:
+        item("fail", "GitHub's GraphQL schema: can't read", [str(err)])
+        return None
+    return rest, schema
 
 
 def check_api() -> int:
     """
     check_api
 
-    Compares GitHub's published REST API description with the committed API
-    snapshot, and logs every endpoint, answer field and request-body field
-    added or gone as a failed line.
+    Compares GitHub's published REST API description and GraphQL schema with
+    the committed snapshots, and logs every endpoint, field and input field
+    added or gone as a failed line (REQ-030, REQ-031).
 
     Returns:
         int: 0 if they agree, 1 otherwise.
     """
     heading("GitHub API description", apicheck.API_KIND)
-    snapshot = fresh_snapshot()
-    if snapshot is None:
+    fresh = fresh_snapshots()
+    if fresh is None:
         return 1
-    changes = apicheck.compare(apicheck.read_snapshot(), snapshot)
+    rest, schema = fresh
+    changes = apicheck.compare(apicheck.read_snapshot(), rest)
+    changes += apicheck.compare_graphql(
+        apicheck.read_snapshot(apicheck.GRAPHQL_SNAPSHOT_PATH), schema
+    )
     for line in changes:
         item("fail", line)
     if changes:
@@ -507,7 +527,10 @@ def check_api() -> int:
             "then run --update-api-snapshot."
         )
         return 1
-    item("pass", "the API snapshot matches GitHub's REST API description")
+    item(
+        "pass",
+        "the API snapshots match GitHub's REST API description and GraphQL schema",
+    )
     return 0
 
 
@@ -515,18 +538,21 @@ def update_api_snapshot() -> int:
     """
     update_api_snapshot
 
-    Rewrites the committed API snapshot from GitHub's published REST API
-    description.
+    Rewrites the committed REST and GraphQL snapshots from GitHub's published
+    REST API description and GraphQL schema (REQ-032).
 
     Returns:
-        int: 0 if it was rewritten, 1 otherwise.
+        int: 0 if they were rewritten, 1 otherwise.
     """
     heading("GitHub API description", apicheck.API_KIND)
-    snapshot = fresh_snapshot()
-    if snapshot is None:
+    fresh = fresh_snapshots()
+    if fresh is None:
         return 1
-    apicheck.write_snapshot(snapshot)
+    rest, schema = fresh
+    apicheck.write_snapshot(rest)
+    apicheck.write_snapshot(schema, apicheck.GRAPHQL_SNAPSHOT_PATH)
     item("pass", f"API snapshot rewritten: {apicheck.SNAPSHOT_PATH}")
+    item("pass", f"GraphQL snapshot rewritten: {apicheck.GRAPHQL_SNAPSHOT_PATH}")
     return 0
 
 
@@ -569,7 +595,8 @@ def main(argv: list[str] | None = None) -> int:
     policy allows it), and writes the report and the run's summary without
     opening anything. Every run ends with any field GitHub
     answered with that the API snapshot doesn't know. --check-api and
-    --update-api-snapshot only read GitHub's REST API description.
+    --update-api-snapshot only read GitHub's published REST API description
+    and GraphQL schema.
 
     Args:
         argv (list[str] | None): Arguments; defaults to sys.argv[1:].
@@ -597,7 +624,7 @@ def main(argv: list[str] | None = None) -> int:
         if path := os.environ.get("GITHUB_STEP_SUMMARY"):
             write_summary(path)
         return status
-    api = make_api(get_token(), writes=bool(args.apply))
+    api = naming_paths(make_api(get_token(), writes=bool(args.apply)))
     try:
         user = api("GET", "/user")
     except ApiError as err:
@@ -612,7 +639,7 @@ def main(argv: list[str] | None = None) -> int:
             orgs, orgs_error = admin_orgs(api), None
         except ApiError as err:
             orgs, orgs_error = [], err
-        status = personal_account(api, user, orgs)
+        status = personal_account(api, user, orgs, bool(args.apply))
         if orgs_error:
             item("fail", "organizations you administer: can't list", [str(orgs_error)])
             status = 1
@@ -653,8 +680,8 @@ def finish(status: int, title: str) -> int:
         log.info(
             paint(
                 "32",
-                "Everything that can be checked is in place; [ ] items are yours to "
-                "check by hand.",
+                "Everything that can be checked is in place; SETTINGS.md lists the "
+                "settings no API can read.",
             )
         )
     return status
