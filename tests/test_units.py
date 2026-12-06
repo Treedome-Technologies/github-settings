@@ -1443,3 +1443,96 @@ def test_private_free_repo_skips_rulesets_and_code_scanning(apply: bool) -> None
     skipped = {t.split(":")[0] for s, t, _ in lines if s == "skip"}
     assert {repos.RULESET_STEP, "ruleset on tags", repos.CODEQL_STEP} <= skipped
     assert not any(m != "GET" and "/rulesets" in p for m, p in calls)
+
+
+WANT_SA = {
+    "has_wiki": False,
+    "security_and_analysis": {
+        "secret_scanning": {"status": "enabled"},
+        "secret_scanning_push_protection": {"status": "enabled"},
+    },
+}
+
+
+def test_private_repo_without_secret_protection_leaves_it_out() -> None:
+    """REQ-005: a private repo whose answer lacks the secret scanning keys
+    neither checks nor sends them; a public repo missing them still fails."""
+    private = {"visibility": "private", "security_and_analysis": {}}
+    assert repos.without_absent(WANT_SA, private) == {"has_wiki": False}
+    some = {
+        "visibility": "private",
+        "security_and_analysis": {"secret_scanning": {"status": "enabled"}},
+    }
+    assert repos.without_absent(WANT_SA, some)["security_and_analysis"] == {
+        "secret_scanning": {"status": "enabled"}
+    }
+    public = {"visibility": "public"}
+    assert repos.without_absent(WANT_SA, public) == WANT_SA
+    assert repos.without_absent({"has_wiki": False}, private) == {"has_wiki": False}
+    assert (
+        repos.check_step(
+            mock.Mock(), "/r", {**private, "has_wiki": False}, "PATCH", "", WANT_SA
+        )
+        == []
+    )
+    calls: list[Any] = []
+    repos.apply_step(lambda *a: calls.append(a), "/r", private, "PATCH", "", WANT_SA)
+    assert calls == [("PATCH", "/r", {"has_wiki": False})]
+
+
+@pytest.mark.parametrize("visibility", ["private", "public"])
+def test_secret_protection_skip_line_only_when_left_out(visibility: str) -> None:
+    """REQ-005: the left-out features get one plan skip line, only then."""
+
+    def api(method: str, path: str, body: Any = None) -> Any:
+        if path == "/repos/me/p":
+            return {
+                "visibility": visibility,
+                "owner": {"login": "me"},
+                "security_and_analysis": {},
+            }
+        return [] if "page=" in path else {}
+
+    lines, patch = recorded(repos)
+    with patch, mock.patch.object(github, "item"):
+        repos.report(api, "me/p", [], 0, "me")
+    github.RESULTS.clear()
+    assert (("skip", repos.SCANNING_PLAN_SKIP, []) in lines) is (
+        visibility == "private"
+    )
+
+
+def test_allowed_sources_while_actions_not_selected() -> None:
+    """REQ-021: a 409 on the allowed sources means Actions isn't limited to
+    "selected" yet: the line fails saying so; other refusals still raise."""
+
+    def refusing(status: int) -> github.Api:
+        def api(method: str, path: str, body: Any = None) -> Any:
+            raise ApiError(status, "Conflict")
+
+        return api
+
+    want = {"github_owned_allowed": True}
+    path = "/actions/permissions/selected-actions"
+    assert repos.check_step(refusing(409), "/repos/o/r", {}, "PUT", path, want) == [
+        github.NOT_SELECTED
+    ]
+    step = ("allowed action sources", "PUT", f"/orgs/o{path}", want)
+    assert orgs.org_check(refusing(409), "o", step) == [github.NOT_SELECTED]
+    with pytest.raises(ApiError):
+        orgs.org_check(refusing(500), "o", step)
+    assert repos.check_step(lambda *a: want, "/repos/o/r", {}, "PUT", path, want) == []
+
+
+def test_dependabot_default_level_unset_says_so() -> None:
+    """REQ-014: a null default_level fails saying it's unset and how --apply
+    sets it."""
+    path = "/orgs/o/dependabot/repository-access"
+    found = orgs.dependabot_problems(
+        lambda *a: {"default_level": None}, path, {"default_level": "public"}
+    )
+    assert found == [
+        "default_level: want 'public', have none set (--apply sets it with PUT "
+        ".../default-level)"
+    ]
+    assert orgs.dependabot_problems(lambda *a: {"default_level": None}, path, {}) == []

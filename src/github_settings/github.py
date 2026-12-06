@@ -326,6 +326,38 @@ def terminal_only(check: Callable[[], list[str]]) -> Callable[[], list[str]]:
     return run
 
 
+# GitHub answers 409 to GET .../actions/permissions/selected-actions while the
+# Actions policy allows something other than "selected" (probed 2026-12-06).
+NOT_SELECTED = (
+    'allowed_actions isn\'t "selected" yet, so there are no allowed sources to '
+    "read: the Actions permissions line sets it"
+)
+
+
+def sources_problems(api: Api, path: str, body: dict[str, Any]) -> list[str]:
+    """
+    sources_problems
+
+    Compares the allowed action sources with the policy; while the Actions
+    policy isn't "selected" there are none, and the line fails saying so.
+
+    Args:
+        api (callable): The API function from make_api.
+        path (str): The full .../actions/permissions/selected-actions path.
+        body (dict): The wanted allowed sources.
+
+    Returns:
+        list[str]: What differs.
+    """
+    try:
+        have = api("GET", path)
+    except ApiError as err:
+        if err.status != 409:
+            raise
+        return [NOT_SELECTED]
+    return diff(body, have)
+
+
 def plan_limit(err: ApiError) -> str:
     """
     plan_limit

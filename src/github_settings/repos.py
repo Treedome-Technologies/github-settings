@@ -44,6 +44,7 @@ from github_settings.github import (
     run_steps,
     secret_names,
     section,
+    sources_problems,
     terminal_only,
     unexpected,
     variable_names,
@@ -101,6 +102,12 @@ PAID_SKIP = (
     "is Free)"
 )
 ARCHIVED_SKIP = "archived: not attached (GitHub refuses changes to archived repos)"
+# A private repo without Secret Protection: GET /repos/OWNER/REPO leaves these
+# security_and_analysis keys out entirely (probed on GitHub Free, 2026-12-06).
+SCANNING_PLAN_SKIP = (
+    "secret scanning and push protection: needs Secret Protection (GitHub's "
+    "answer for this private repo lacks them)"
+)
 
 # App ID of GitHub Actions: required checks only count when Actions reports them,
 # so another app can't post a fake passing status under the same name.
@@ -806,6 +813,31 @@ def attachment_problems(found: Any, name: str) -> list[str]:
     return problems
 
 
+def without_absent(body: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+    """
+    without_absent
+
+    Leaves out of a repo's settings body the security_and_analysis features
+    GitHub's answer for a private repo lacks: the plan doesn't offer them
+    there, so they're neither compared nor sent. A public repo's body is
+    kept whole, so a missing key there still fails.
+
+    Args:
+        body (dict): The settings body from plan().
+        info (dict): The repo's GET /repos response.
+
+    Returns:
+        dict: The body to check and send.
+    """
+    want = body.get("security_and_analysis")
+    if kind(info)[0] or not want:
+        return body
+    have = info.get("security_and_analysis") or {}
+    kept = {k: v for k, v in want.items() if k in have}
+    trimmed = {k: v for k, v in body.items() if k != "security_and_analysis"}
+    return trimmed | ({"security_and_analysis": kept} if kept else {})
+
+
 def attach_skip(api: Api, base: str, info: dict[str, Any]) -> None:
     """
     attach_skip
@@ -899,6 +931,7 @@ def check_step(
             found += diff(want, api("GET", base + sub))
         return found
     if path == "":
+        body = without_absent(body, info)
         if RUN["app"]:
             body = {
                 k: v for k, v in body.items() if k not in APP_UNREADABLE_REPO_SETTINGS
@@ -912,6 +945,8 @@ def check_step(
         if RUN["app"]:
             del want["bypass_actors"], have["bypass_actors"]
         return diff(want, have)
+    if path.endswith("/selected-actions"):
+        return sources_problems(api, base + path, body)
     return diff(body, api("GET", base + path))
 
 
@@ -968,6 +1003,8 @@ def apply_step(
             status = (api("GET", base + path) or {}).get("status")
             if status == "failed":
                 raise ApiError(0, "GitHub's attachment status is 'failed'")
+    elif path == "":
+        api(method, base, without_absent(body, info))
     else:
         api(method, base + path, body)
 
@@ -1667,6 +1704,11 @@ def settle(
         repo.split("/")[0], is_public, is_org, checks, approvals, repo, me, languages
     )
     failed = run_steps(steps, check, change, apply, unread)
+    if any(
+        p == "" and m == "PATCH" and without_absent(b, info) != b
+        for _, m, p, b in steps
+    ):
+        item("skip", SCANNING_PLAN_SKIP)
     if RUN["app"] and not apply:
         item("skip", APP_UNREADABLE_LABEL)
     pol = policy.for_repo(repo, is_public, is_org)

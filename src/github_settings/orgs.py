@@ -41,6 +41,7 @@ from github_settings.github import (
     run_steps,
     secret_names,
     section,
+    sources_problems,
     space_collaborators,
     terminal_only,
     unallowed_packages,
@@ -606,7 +607,16 @@ def dependabot_problems(api: Api, path: str, body: dict[str, Any]) -> list[str]:
     found = api("GET", path) or {}
     repos = [r["full_name"] for r in found.get("accessible_repositories") or []]
     allowed = policy.POLICY["org"]["allowed_dependabot_repos"]
-    return diff(body, found) + unexpected(repos, allowed)
+    problems = diff(body, found)
+    if found.get("default_level") is None and problems:
+        # The REST description allows null and doesn't say what it means;
+        # it's set only through PUT .../default-level, which --apply sends.
+        problems = [
+            f"default_level: want {body.get('default_level')!r}, have none set "
+            "(--apply sets it with PUT .../default-level)",
+            *[p for p in problems if not p.startswith("default_level:")],
+        ]
+    return problems + unexpected(repos, allowed)
 
 
 def apply_dependabot(api: Api, path: str, body: dict[str, Any]) -> list[str]:
@@ -715,6 +725,8 @@ def org_check(api: Api, org: str, step: Step) -> list[str]:
         setting = (api("GET", path) or {}).get("default_review_effort") or {}
         have = setting.get("configured") or ""
         return diff(body, {"default_review_effort": have})
+    if path.endswith("/selected-actions"):
+        return sources_problems(api, path, body)
     found = diff(body, current := api("GET", path))
     link = "secret_scanning_push_protection_custom_link"
     if (
