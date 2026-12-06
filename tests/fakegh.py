@@ -265,6 +265,34 @@ def no_oidc_template(fake: FakeGitHub, path: str) -> Any:
     )
 
 
+SPACE_NUMBER = 3
+
+
+def space(owner: str) -> dict[str, Any]:
+    """One Copilot Space as GitHub lists it."""
+    kind = "users" if owner == ME else "orgs"
+    return {
+        "id": 84,
+        "number": SPACE_NUMBER,
+        "name": "Planning",
+        "description": None,
+        "general_instructions": None,
+        "base_role": "no_access",
+        "owner": {"login": owner, "id": 1, "node_id": "O_1", "url": "u"},
+        "creator": {"login": ME, "id": 2, "node_id": "U_2", "type": "User"},
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "html_url": f"https://github.com/copilot/spaces/{owner}/{SPACE_NUMBER}",
+        "api_url": f"https://api.github.com/{kind}/{owner}/copilot-spaces/3",
+        "resources_attributes": [],
+    }
+
+
+def collaborator(login: str, role: str = "reader") -> dict[str, Any]:
+    """A user collaborator on a Copilot Space, as GitHub lists it."""
+    return {"actor_type": "User", "role": role, "login": login, "id": 9, "type": "User"}
+
+
 DEFAULT_RUNNER_GROUP = {
     "id": 1,
     "name": "Default",
@@ -299,6 +327,26 @@ def defaults_table() -> list[tuple[str, Answer]]:
     cache = rp["actions_cache"]
     runner = {**rp["dependabot_runner"], "runner_labels": [], "runner_group": None}
     access = {**op["dependabot_repository_access"], "accessible_repositories": []}
+    effort = op["copilot_review"]["effort"] or None
+    review_runner = {
+        "runner_type": op["copilot_code_review"]["runner_type"],
+        "runner_labels": [],
+        "runner_group_name": None,
+        "allow_repository_customization": op["copilot_code_review"][
+            "allow_repository_customization"
+        ],
+        "configured_by": "code_review",
+    }
+    review_settings = {
+        "default_review_effort": {
+            "configured": effort,
+            "effective": effort or "balanced",
+            "github_default": "balanced",
+            "editable": True,
+            "managed_by": "organization",
+        },
+        "available_review_efforts": ["lite", "balanced"],
+    }
     return [
         # Repos
         (rf"{r}/actions/cache/retention-limit$", const({days: cache[days]})),
@@ -395,6 +443,11 @@ def defaults_table() -> list[tuple[str, Answer]]:
                 }
             ),
         ),
+        (rf"{o}/copilot/code-review/runner$", const(review_runner)),
+        (rf"{o}/copilot/code-review/settings$", const(review_settings)),
+        (rf"{o}/copilot-spaces$", lambda f, p: {"spaces": [space(p.split("/")[2])]}),
+        (r"^/users/[^/]+/copilot-spaces$", const({"spaces": [space(ME)]})),
+        (r"/copilot-spaces/\d+/collaborators$", const({"collaborators": []})),
         (rf"{o}/copilot/content_exclusion$", const({})),
         (
             rf"{o}/copilot/billing$",
@@ -568,6 +621,7 @@ class FakeGitHub:
         configs: list[dict[str, Any]] | None = None,
         defaults: dict[int, str] | None = None,
         attached: dict[str, int] | None = None,
+        failed_attach: tuple[str, ...] = (),
     ) -> None:
         self.calls: list[Call] = []
         self.repos = default_repos() if repos is None else repos
@@ -597,7 +651,13 @@ class FakeGitHub:
             if attached is None
             else attached
         )
+        # Repos whose attachment GitHub reports as "failed" once attached.
+        self.failed_attach = failed_attach
         self.table = defaults_table()
+
+    def status(self, name: str) -> str:
+        """An attached repo's attachment status."""
+        return "failed" if name in self.failed_attach else "attached"
 
     def writes(self) -> list[Call]:
         """Every call that isn't a GET."""
@@ -690,7 +750,7 @@ class FakeGitHub:
             if m.group(1) not in self.attached:
                 return True, None  # GitHub's 204: none attached
             cfg = copy.deepcopy(self.config_by_id(self.attached[m.group(1)]))
-            return True, {"status": "attached", "configuration": cfg}
+            return True, {"status": self.status(m.group(1)), "configuration": cfg}
         m = re.match(rf"{CONFIGS}(?:/(\d+|defaults|detach))?(?:/(\w+))?$", base)
         if not m:
             return False, None
@@ -737,7 +797,7 @@ class FakeGitHub:
             return True, {}
         if second == "repositories":
             return True, [
-                {"status": "attached", "repository": dict(r)}
+                {"status": self.status(r["full_name"]), "repository": dict(r)}
                 for r in self.repos.get(ORG, [])
                 if self.attached.get(r["full_name"]) == cfg["id"]
             ]
@@ -823,6 +883,126 @@ def populated(installation: str | None = None) -> FakeGitHub:
         r"^/orgs/acme$": {"login": ORG, **wanted.ORG_SETTINGS()},
     }
     return FakeGitHub(repos=repos, routes=routes, installation=installation)
+
+
+# GitHub Free (REQ-005) -----------------------------------------------------------
+
+PAYMENT = (
+    "Please ensure your account has a valid payment method on file to access "
+    "this service."
+)
+REVIEW_UNAVAILABLE = "Copilot code review {} are unavailable for this organization."
+# (path regex, status, GitHub's message, the line, the plan SETTINGS.md names):
+# what GitHub answers a Free account and org, as probed read-only.
+FREE_PLAN = [
+    (
+        r"^/orgs/acme/rulesets",
+        403,
+        "Upgrade to GitHub Team to enable this feature.",
+        "org rulesets: only allowed_org_rulesets",
+        "Team",
+    ),
+    (
+        r"^/repos/[^/]+/[^/]+/actions/cache/(retention|storage)-limit$",
+        402,
+        PAYMENT,
+        "Actions cache retention and storage limits",
+        "payment method",
+    ),
+    (
+        r"^/organizations/acme/actions/cache/(retention|storage)-limit$",
+        404,
+        "Not Found",
+        "Actions cache retention and storage limits",
+        "payment method",
+    ),
+    (
+        r"^/orgs/acme/settings/network-configurations",
+        404,
+        "Not Found",
+        "GitHub-hosted larger runners and network configurations",
+        "Team",
+    ),
+    (
+        r"^/orgs/acme/actions/hosted-runners",
+        404,
+        "GitHub hosted runners are not supported for this organization",
+        "GitHub-hosted larger runners and network configurations",
+        "Team",
+    ),
+    (
+        r"^/orgs/acme/copilot/content_exclusion",
+        404,
+        "Not Found",
+        "Copilot content exclusion",
+        "Copilot Business",
+    ),
+    (
+        r"^/orgs/acme/secret-scanning/custom-patterns",
+        404,
+        "Feature not available in this organization.",
+        "custom secret patterns",
+        "Secret Protection",
+    ),
+    (
+        r"^/orgs/acme/secret-scanning/pattern-configurations",
+        404,
+        "Feature not available in this organization.",
+        "custom secret patterns",
+        "Secret Protection",
+    ),
+    (
+        r"^/repos/[^/]+/[^/]+/secret-scanning/custom-patterns",
+        404,
+        "Feature not available in this repository.",
+        "custom secret patterns",
+        "Secret Protection",
+    ),
+    (
+        r"^/orgs/acme/copilot/policies/code-review",
+        403,
+        REVIEW_UNAVAILABLE.format("policies"),
+        "Copilot code review policy",
+        "Copilot Business",
+    ),
+    (
+        r"^/orgs/acme/copilot/code-review/runner",
+        403,
+        REVIEW_UNAVAILABLE.format("settings"),
+        "Copilot code review policy",
+        "Copilot Business",
+    ),
+    (
+        r"^/orgs/acme/copilot/code-review/settings",
+        403,
+        REVIEW_UNAVAILABLE.format("settings"),
+        "Copilot code review default effort",
+        "Copilot Business",
+    ),
+]
+FREE_ORG = {"login": ORG, "plan": {"name": "free"}}
+
+
+def refusing(status: int, message: str) -> Route:
+    """A route that refuses every method with GitHub's status and message."""
+
+    def answer(method: str, path: str, body: Any) -> Any:
+        raise ApiError(status, message)
+
+    return answer
+
+
+def free_plan(only: str | None = None, **kw: Any) -> FakeGitHub:
+    """An account and org on GitHub Free: every plan-limited endpoint refuses as
+    GitHub does (only the one whose regex is only, when given)."""
+    routes: dict[str, Route] = {
+        rx: refusing(status, message)
+        for rx, status, message, _, _ in FREE_PLAN
+        if only is None or rx == only
+    }
+    routes[r"^/orgs/acme$"] = FREE_ORG
+    routes.update(kw.pop("routes", {}))
+    return FakeGitHub(routes=routes, **kw)
 
 
 def error_message(e: ApiError) -> str:

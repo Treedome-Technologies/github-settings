@@ -10,18 +10,22 @@ import pytest
 import wanted
 from conftest import Harness
 from fakegh import (
+    FREE_PLAN,
     GOOD_USER,
     ME,
     ORG,
+    PAYMENT,
+    SPACE_NUMBER,
     FakeGitHub,
     all_names,
+    collaborator,
     default_repos,
+    free_plan,
     gql_fields,
+    refusing,
     repo,
 )
 from test_req_policy import policy_data, use
-
-from github_settings.github import ApiError
 
 SETTINGS_MD = Path(__file__).parent.parent / "SETTINGS.md"
 SECTIONS = {"managed": "Managed", "reported": "Reported", "preference": "Preferences"}
@@ -251,73 +255,6 @@ def test_settings_no_api_reads_are_listed_apart_and_not_printed(
 
 # REQ-005 ---------------------------------------------------------------------
 
-PAYMENT = (
-    "Please ensure your account has a valid payment method on file to access "
-    "this service."
-)
-# entity, path regex, status, message, the line, the plan SETTINGS.md names
-PLAN_LIMITS = [
-    (
-        ORG,
-        r"^/orgs/acme/rulesets",
-        403,
-        "Upgrade to GitHub Team to enable this feature.",
-        "org rulesets: only allowed_org_rulesets",
-        "Team",
-    ),
-    (
-        "octo-user/pub",
-        r"^/repos/octo-user/pub/actions/cache/(retention|storage)-limit",
-        402,
-        PAYMENT,
-        "Actions cache retention and storage limits",
-        "payment method",
-    ),
-    (
-        "acme/orgpriv",
-        r"^/repos/acme/orgpriv/actions/cache/(retention|storage)-limit",
-        402,
-        PAYMENT,
-        "Actions cache retention and storage limits",
-        "payment method",
-    ),
-    (
-        "octo-user/priv",
-        r"^/repos/octo-user/priv/secret-scanning/custom-patterns",
-        404,
-        "Feature not available in this repository.",
-        "custom secret patterns: only allowed_secret_patterns",
-        "Secret Protection",
-    ),
-    (
-        "acme/orgpub",
-        r"^/repos/acme/orgpub/secret-scanning/custom-patterns",
-        404,
-        "Feature not available in this repository.",
-        "custom secret patterns: only allowed_secret_patterns",
-        "Secret Protection",
-    ),
-]
-COPILOT_REVIEW = {
-    "policies": "Copilot code review policies are unavailable for this organization.",
-    "settings": "Copilot code review settings are unavailable for this organization.",
-}
-
-
-def refusing(status: int, message: str) -> Any:
-    """A route that refuses with GitHub's status and message."""
-
-    def answer(method: str, path: str, body: Any) -> Any:
-        raise ApiError(status, message)
-
-    return answer
-
-
-def copilot_review_refused(method: str, path: str, body: Any) -> Any:
-    """An org without Copilot Business: GitHub's 403 on code review settings."""
-    kind = "policies" if "/policies/" in path else "settings"
-    raise ApiError(403, COPILOT_REVIEW[kind])
-
 
 def names_limit(item: Any, plan: str, message: str) -> bool:
     """Whether a line names the plan limit: the plan, or GitHub's own words."""
@@ -325,37 +262,48 @@ def names_limit(item: Any, plan: str, message: str) -> bool:
     return plan.lower() in blob or message.lower() in blob
 
 
+def entities_of(rx: str) -> list[str]:
+    """The org, or every repo, a FREE_PLAN path regex refuses for."""
+    if rx.startswith("^/repos/"):
+        return sorted(n for n in all_names() if "/" in n)
+    return [ORG]
+
+
+def failing(r: Any) -> set[tuple[str, str]]:
+    """(entity, line) of every failed line of a run."""
+    return {(n, i[2]) for n, v in r.lines.items() for i in v if i[1] == "✘"}
+
+
+@pytest.mark.parametrize("argv", [[], ["--apply"]])
+def test_free_plan_run_fails_nothing_more(gs: Harness, argv: list[str]) -> None:
+    """REQ-005, REQ-002: on GitHub Free, where every plan-limited endpoint refuses
+    as GitHub does, no line fails that doesn't fail on a paid plan."""
+    paid = failing(gs.run(argv, FakeGitHub()))
+    assert failing(gs.run(argv, free_plan())) - paid == set()
+
+
 @pytest.mark.parametrize("argv", [[], ["--apply"]])
 @pytest.mark.parametrize(
-    ("entity", "rx", "status", "message", "label", "plan"), PLAN_LIMITS
+    ("rx", "status", "message", "label", "plan"),
+    FREE_PLAN,
+    ids=[f"{i}-{row[0].split('/')[-1].strip('$')}" for i, row in enumerate(FREE_PLAN)],
 )
 def test_plan_refusal_is_a_skip_naming_the_limit(
     gs: Harness,
     argv: list[str],
-    entity: str,
     rx: str,
     status: int,
     message: str,
     label: str,
     plan: str,
 ) -> None:
-    """REQ-005: a listed plan refusal prints a skip line naming setting and limit."""
-    r = gs.run(argv, FakeGitHub(routes={rx: refusing(status, message)}))
-    item = r.one(entity, label)
-    assert item[1] == "-", item
-    assert names_limit(item, plan, message), item
-
-
-@pytest.mark.parametrize("argv", [[], ["--apply"]])
-def test_copilot_review_plan_refusal_is_a_skip(gs: Harness, argv: list[str]) -> None:
-    """REQ-005: an org without Copilot Business gets a skip line, not a failure."""
-    rx = r"^/orgs/acme/copilot/(policies/code-review|code-review/)"
-    r = gs.run(argv, FakeGitHub(routes={rx: copilot_review_refused}))
-    item = r.one(ORG, "Copilot code review policy")
-    assert item[1] == "-", item
-    assert names_limit(item, "Copilot Business", COPILOT_REVIEW["policies"]) or (
-        names_limit(item, "Copilot Business", COPILOT_REVIEW["settings"])
-    ), item
+    """REQ-005: each refusal GitHub gives a Free account or org, alone, prints a
+    skip line naming the setting and the plan limit, and fails nothing."""
+    r = gs.run(argv, free_plan(only=rx))
+    for entity in entities_of(rx):
+        item = r.one(entity, label)
+        assert item[1] == "-", (entity, item)
+        assert names_limit(item, plan, message), (entity, item)
 
 
 @pytest.mark.parametrize(
@@ -390,6 +338,43 @@ def test_copilot_review_plan_refusal_is_a_skip(gs: Harness, argv: list[str]) -> 
             "Upgrade to GitHub Team to enable this feature.",
             "webhooks",
         ),
+        (
+            "octo-user/pub",
+            r"^/repos/octo-user/pub/code-scanning/ai-scan",
+            404,
+            "Not Found",
+            "AI Scan",
+        ),
+        (ORG, r"^/orgs/acme/code-scanning/ai-scan", 404, "Not Found", "AI Scan"),
+        (
+            ORG,
+            r"^/orgs/acme/dependabot/repository-access",
+            404,
+            "Not Found",
+            "Dependabot repository access",
+        ),
+        (
+            ORG,
+            r"^/orgs/acme/actions/oidc/customization/sub",
+            404,
+            "Not Found",
+            "OIDC subject claim",
+        ),
+        (
+            ORG,
+            r"^/orgs/acme/actions/oidc/customization/sub",
+            404,
+            "No Actions OIDC custom sub claim template found for the organization "
+            "other-org",
+            "OIDC subject claim",
+        ),
+        (
+            "octo-user/pub",
+            r"^/repos/octo-user/pub/interaction-limits/pulls/creation-cap",
+            405,
+            "Server Error",
+            "pull request creation cap",
+        ),
     ],
     ids=[
         "bare-404-rulesets",
@@ -397,6 +382,12 @@ def test_copilot_review_plan_refusal_is_a_skip(gs: Harness, argv: list[str]) -> 
         "other-403-cache",
         "other-endpoints-limit",
         "plan-words-elsewhere",
+        "bare-404-repo-ai-scan",
+        "bare-404-org-ai-scan",
+        "bare-404-dependabot-access",
+        "bare-404-org-oidc",
+        "other-org-oidc-message",
+        "public-repo-creation-cap-405",
     ],
 )
 def test_unlisted_refusal_still_fails(
@@ -408,16 +399,128 @@ def test_unlisted_refusal_still_fails(
     assert r.rc == 1
 
 
-def test_private_repo_creation_cap_405_is_no_failure(gs: Harness) -> None:
-    """REQ-005: GitHub's 405 on a private repo's pull request cap fails nothing."""
-    r = gs.run([], FakeGitHub())  # the fake answers 405 there, as GitHub does
+@pytest.mark.parametrize("argv", [[], ["--apply"]])
+def test_private_repos_never_ask_for_the_creation_cap(
+    gs: Harness, argv: list[str]
+) -> None:
+    """REQ-003: the pull request cap applies to public repos only, so a private
+    repo's is neither asked for nor printed."""
+    fake = FakeGitHub()
+    r = gs.run(argv, fake)
     for name in ("octo-user/priv", "octo-user/notes", "acme/orgpriv"):
-        bad = [
-            i
-            for i in r.lines[name]
-            if i[1] == "✘" and ("405" in " ".join(i[3]) or "creation cap" in i[2])
+        asked = [
+            c
+            for c in fake.calls
+            if c[1].startswith(f"/repos/{name}/interaction-limits/pulls/")
         ]
-        assert not bad, (name, bad)
+        assert asked == [], name
+        assert not [i for i in r.lines[name] if i[2].startswith("pull request c")]
+
+
+def test_selected_secret_repositories_conflict_fails(gs: Harness) -> None:
+    """REQ-005, REQ-002: a 409 on the repos of an org secret shared with selected
+    repos isn't a plan limit; its line fails."""
+    data = policy_data()
+    data["org"]["allowed_secrets"] = ["GOOD"]
+    use(gs, data)
+    secrets = {
+        "total_count": 1,
+        "secrets": [
+            {
+                "name": "GOOD",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "visibility": "selected",
+            }
+        ],
+    }
+    reach = r"^/orgs/acme/actions/secrets/GOOD/repositories"
+    base = {r"^/orgs/acme/actions/secrets(\?|$)": secrets}
+    ok = {**base, reach: {"total_count": 0, "repositories": []}}
+    label = "secrets and variables reaching selected repos"
+    assert gs.run([], FakeGitHub(routes=ok)).one(ORG, label)[1] == "✔"
+    fake = FakeGitHub(routes={**base, reach: refusing(409, "Conflict")})
+    r = gs.run([], fake)
+    assert [p for _, p, _ in fake.calls if re.search(reach, p)], "repos not read"
+    assert r.one(ORG, label)[1] == "✘"
+    assert r.rc == 1
+
+
+# REQ-009: Copilot Spaces collaborators and secret pattern overrides -------------
+
+SPACE = "Planning"
+
+
+@pytest.mark.parametrize(
+    ("entity", "route"),
+    [
+        (ORG, rf"^/orgs/acme/copilot-spaces/{SPACE_NUMBER}/collaborators$"),
+        (ME, rf"^/users/octo-user/copilot-spaces/{SPACE_NUMBER}/collaborators$"),
+    ],
+    ids=["org", "personal"],
+)
+@pytest.mark.parametrize(
+    ("allowed", "mark"),
+    [([], "✘"), ([f"{SPACE}: friend"], "✔"), ([f"{SPACE}: other"], "✘")],
+    ids=["unlisted", "listed", "other-listed"],
+)
+def test_space_collaborators_only_allowed(
+    gs: Harness, entity: str, route: str, allowed: list[str], mark: str
+) -> None:
+    """REQ-009: a Copilot Space collaborator not in allowed_space_collaborators
+    ("SPACE: ACTOR") fails; one listed passes."""
+    label = "Copilot Spaces collaborators"
+    assert gs.run([], FakeGitHub()).one(entity, label)[1] == "✔"
+    data = policy_data()
+    data["account" if entity == ME else "org"]["allowed_space_collaborators"] = allowed
+    use(gs, data)
+    found = {"collaborators": [collaborator("friend", "writer")]}
+    r = gs.run([], FakeGitHub(routes={route: found}))
+    assert r.one(entity, label)[1] == mark
+
+
+def override(name: str, setting: str, default: str = "enabled") -> dict[str, Any]:
+    """One provider pattern's entry in GitHub's pattern configuration."""
+    return {
+        "token_type": name.upper(),
+        "slug": name,
+        "display_name": name,
+        "alert_total": 0,
+        "alert_total_percentage": 0,
+        "false_positives": 0,
+        "false_positive_rate": 0,
+        "bypass_rate": 0,
+        "default_setting": default,
+        "setting": setting,
+        "enterprise_setting": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("setting", "allowed", "mark"),
+    [
+        ("disabled", [], "✘"),
+        ("disabled", ["github_pat"], "✔"),
+        ("enabled", [], "✔"),
+    ],
+    ids=["unlisted-override", "listed-override", "not-overridden"],
+)
+def test_secret_pattern_overrides_only_allowed(
+    gs: Harness, setting: str, allowed: list[str], mark: str
+) -> None:
+    """REQ-009: an override of a pattern's setting, not named in the org's
+    allowed_secret_patterns, fails the org's custom secret patterns line."""
+    data = policy_data()
+    data["org"]["allowed_secret_patterns"] = allowed
+    use(gs, data)
+    configs = {
+        "pattern_config_version": "v1",
+        "provider_pattern_overrides": [override("github_pat", setting)],
+        "custom_pattern_overrides": [],
+    }
+    route = r"^/orgs/acme/secret-scanning/pattern-configurations$"
+    r = gs.run([], FakeGitHub(routes={route: configs}))
+    assert r.one(ORG, "custom secret patterns")[1] == mark
 
 
 # REQ-007 ---------------------------------------------------------------------
@@ -749,3 +852,99 @@ def test_checks_use_policy_values(gs: Harness) -> None:
     )
     r = gs.run([], FakeGitHub(routes={path: bad}))
     assert r.one("octo-user/priv", label)[1] == "✘"
+
+
+RUNNER = r"^/orgs/acme/copilot/code-review/runner$"
+
+
+def review_runner(**changes: Any) -> dict[str, Any]:
+    """The org's Copilot code review runner as GitHub answers it, at the policy's
+    values but changes."""
+    want = wanted.POLICY()["org"]["copilot_code_review"]
+    return {
+        "runner_type": want["runner_type"],
+        "runner_labels": [],
+        "runner_group_name": None,
+        "allow_repository_customization": want["allow_repository_customization"],
+        "configured_by": "code_review",
+        **changes,
+    }
+
+
+@pytest.mark.parametrize(
+    "drift",
+    [
+        {"allow_repository_customization": True},
+        {"runner_type": "labeled", "runner_labels": ["big"]},
+    ],
+    ids=["repos-may-change", "labeled"],
+)
+def test_copilot_review_runner_kept_at_policy(
+    gs: Harness, drift: dict[str, Any]
+) -> None:
+    """REQ-010: the org's Copilot code review runner fails off the policy, and
+    --apply sends the policy's runner."""
+    label = "Copilot code review policy"
+    assert gs.run([], FakeGitHub()).one(ORG, label)[1] == "✔"
+    fake = FakeGitHub(routes={RUNNER: lambda m, p, b: review_runner(**drift)})
+    assert gs.run([], fake).one(ORG, label)[1] == "✘"
+    gs.run(["--apply"], fake)
+    want = wanted.POLICY()["org"]["copilot_code_review"]
+    puts = [b for m, p, b in fake.writes() if (m, p) == ("PUT", RUNNER[1:-1])]
+    assert puts
+    assert puts[-1]["runner_type"] == want["runner_type"]
+    assert (
+        puts[-1]["allow_repository_customization"]
+        == want["allow_repository_customization"]
+    )
+
+
+def review_settings(configured: str | None) -> dict[str, Any]:
+    """The org's Copilot code review settings as GitHub answers them."""
+    effort = {
+        "configured": configured,
+        "effective": configured or "balanced",
+        "github_default": "balanced",
+        "editable": True,
+        "managed_by": "organization",
+    }
+    return {
+        "default_review_effort": effort,
+        "available_review_efforts": ["lite", "balanced"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("want", "configured", "mark"),
+    [
+        ("", None, "✔"),
+        ("", "lite", "✘"),
+        ("lite", "lite", "✔"),
+        ("lite", None, "✘"),
+        ("lite", "balanced", "✘"),
+    ],
+)
+def test_copilot_review_default_effort(
+    gs: Harness, want: str, configured: str | None, mark: str
+) -> None:
+    """REQ-010: the org's default review effort passes only at the policy's value
+    ("" for GitHub's default)."""
+    data = policy_data()
+    data["org"]["copilot_review"]["effort"] = want
+    use(gs, data)
+    route = r"^/orgs/acme/copilot/code-review/settings$"
+    fake = FakeGitHub(routes={route: review_settings(configured)})
+    r = gs.run([], fake)
+    assert r.one(ORG, "Copilot code review default effort")[1] == mark
+
+
+def test_copilot_review_default_effort_applied(gs: Harness) -> None:
+    """REQ-010, REQ-014: --apply sends the policy's default review effort."""
+    data = policy_data()
+    data["org"]["copilot_review"]["effort"] = "lite"
+    use(gs, data)
+    path = "/orgs/acme/copilot/code-review/settings"
+    fake = FakeGitHub(routes={f"^{path}$": review_settings(None)})
+    gs.run(["--apply"], fake)
+    sent = [b for m, p, b in fake.writes() if (m, p) == ("PATCH", path)]
+    assert sent == [{"default_review_effort": "lite"}]

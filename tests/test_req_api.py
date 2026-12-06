@@ -595,6 +595,21 @@ def test_snapshot_needs_every_read(gs: Harness) -> None:
         apicheck.answer_fields(broken, "/user")
 
 
+def test_copilot_spaces_writes_are_watched() -> None:
+    """REQ-030 (§2.4): Copilot Spaces' collaborators are a setting, so the
+    copilot-spaces category is watched, unlike the data-only categories."""
+    assert "copilot-spaces" not in apicheck.UNWATCHED_CATEGORIES
+    who = "/orgs/{org}/copilot-spaces/{space_number}/collaborators"
+    paths = {
+        f"{who}/{{actor_type}}/{{actor_identifier}}": write("put", "copilot-spaces")
+        | write("delete", "copilot-spaces"),
+        who: write("post", "copilot-spaces"),
+    }
+    found = apicheck.watched_endpoints({"paths": paths})
+    assert f"PUT {who}/{{actor_type}}/{{actor_identifier}}" in found
+    assert f"DELETE {who}/{{actor_type}}/{{actor_identifier}}" in found
+
+
 def test_watched_endpoints_only_writes_in_watched_places() -> None:
     """REQ-030: watched endpoints are writes under repos, orgs and the account."""
     paths = {
