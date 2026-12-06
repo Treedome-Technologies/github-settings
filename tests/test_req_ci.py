@@ -131,6 +131,90 @@ def test_terminal_only_lists_read_at_the_terminal_skipped_in_ci(gs: Harness) -> 
     assert r.marks(ME) == {"-"}  # one skip line for all, or one per check
 
 
+# (entity, line, path regex): reads GitHub lets only write access make.
+WRITE_ACCESS_READS = [
+    (
+        ORG,
+        "Actions policies: only allowed_actions_policies",
+        r"^/orgs/[^/]+/actions/policies",
+    ),
+    (
+        ORG,
+        "pull request creation cap",
+        r"^/orgs/[^/]+/interaction-limits/pulls/creation-cap",
+    ),
+    (ORG, "org rulesets: only allowed_org_rulesets", r"^/orgs/[^/]+/rulesets"),
+    (
+        "acme/orgpub",
+        "Actions policies: only allowed_actions_policies",
+        r"^/repos/[^/]+/[^/]+/actions/policies",
+    ),
+    ("acme/orgpub", "Code quality", r"^/repos/[^/]+/[^/]+/code-quality/setup"),
+    (
+        "acme/orgpub",
+        "pull request creation cap",
+        r"^/repos/[^/]+/[^/]+/interaction-limits/pulls/creation-cap",
+    ),
+    (
+        "acme/orgpub",
+        "pull request cap bypass: only allowed_pr_cap_bypass",
+        r"^/repos/[^/]+/[^/]+/interaction-limits/pulls/bypass-list",
+    ),
+    (
+        "acme/orgpub",
+        "custom secret patterns: only allowed_secret_patterns",
+        r"^/repos/[^/]+/[^/]+/secret-scanning/custom-patterns",
+    ),
+]
+
+
+@pytest.mark.parametrize(("entity", "label", "rx"), WRITE_ACCESS_READS)
+def test_ci_skips_what_needs_write_access_to_read(
+    gs: Harness, entity: str, label: str, rx: str
+) -> None:
+    """REQ-027: GitHub lets only write access read these, so --ci prints a skip
+    line for each and never asks for it."""
+    r = gs.run(["--ci"], make_api=gs.ci())
+    asked = [c[1] for f in gs.fakes.values() for c in f.calls if re.search(rx, c[1])]
+    assert asked == []
+    assert r.one(entity, label)[1] == "-"
+
+
+PROPERTY_APPS = "/orgs/acme/properties/installations"
+
+
+def test_ci_skips_custom_property_apps_unread(gs: Harness) -> None:
+    """REQ-027: GitHub Apps can't read which apps may set custom property values
+    (it needs admin access), so --ci prints a skip line and never asks."""
+    r = gs.run(["--ci"], make_api=gs.ci())
+    calls = [c[1].split("?")[0] for f in gs.fakes.values() for c in f.calls]
+    assert PROPERTY_APPS not in calls
+    assert r.one(ORG, "custom property apps: only allowed_property_apps")[1] == "-"
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [(403, "Resource not accessible by integration"), (404, "Not Found")],
+)
+def test_ci_unreadable_copilot_spaces_fail(
+    gs: Harness, status: int, message: str
+) -> None:
+    """REQ-027, REQ-021: an app can read the org's Copilot Spaces, so a refusal of
+    the list in --ci fails the collaborators line instead of skipping it."""
+
+    def refuse(method: str, path: str, body: Any) -> Any:
+        raise ApiError(status, message)
+
+    def world(owner: str) -> FakeGitHub:
+        return FakeGitHub(
+            installation=owner, routes={r"^/orgs/acme/copilot-spaces(\?|$)": refuse}
+        )
+
+    r = gs.run(["--ci"], make_api=gs.ci(world=world))
+    assert r.one(ORG, "Copilot Spaces collaborators")[1] == "✘"
+    assert r.rc == 1
+
+
 def test_ci_summary_has_counts_and_every_failure(gs: Harness) -> None:
     """REQ-028: the run summary has each owner's and repo's pass, fail and skip
     counts, and every ✘ line."""
