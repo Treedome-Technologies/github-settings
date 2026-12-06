@@ -546,8 +546,8 @@ SWEEP_GATES: set[tuple[str, ...]] = {
 }
 SWEEP_UNOBSERVED: dict[tuple[str, ...], str] = {
     ("allow_ci_apply",): "read only by --ci --apply; see test_req_ci's REQ-024 tests",
-    ("org", "oidc_default_subject"): "GitHub's 404 (default claim) shows no value",
-    ("org", "oidc_immutable_subject"): "GitHub's 404 (default claim) shows no value",
+    ("org", "oidc_default_subject"): "GitHub's empty answer (default claim) shows "
+    "no value",
 }
 # Values whose name differs where they show: (the check line's label, the key
 # in its "KEY: want VALUE" details and in request bodies).

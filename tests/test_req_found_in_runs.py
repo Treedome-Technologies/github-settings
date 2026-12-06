@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 import wanted
 from conftest import Harness
-from fakegh import ME, ORG, FakeGitHub, populated
+from fakegh import ME, ORG, FakeGitHub, no_oidc_template, populated
 
 from github_settings.github import ApiError
 
@@ -151,3 +151,39 @@ def test_dependabot_default_level_at_policy_passes(gs: Harness) -> None:
     """REQ-010: the policy's default level passes."""
     item = gs.run([], FakeGitHub()).one(ORG, DEPENDABOT)
     assert item[1] == "✔", item
+
+
+# Org OIDC subject claim: both of GitHub's answers for the default template -----
+
+ORG_SUB = "/orgs/acme/actions/oidc/customization/sub"
+
+
+def empty_body(fake: Any, path: str) -> Any:
+    """The immutable-claim box ticked: GitHub's 200 with an empty body."""
+    return None
+
+
+def empty_object(fake: Any, path: str) -> Any:
+    """GitHub's 200 with an empty JSON object."""
+    return {}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [no_oidc_template, empty_body, empty_object],
+    ids=["404-no-template", "200-empty-body", "200-empty-object"],
+)
+@pytest.mark.parametrize("argv", [[], ["--apply"]])
+def test_org_oidc_default_claim_passes_on_either_answer(
+    gs: Harness, answer: Any, argv: list[str]
+) -> None:
+    """REQ-010, REQ-006: the org's default OIDC claim passes on either answer
+    GitHub gives for it, the line never mentions the unreadable immutable claim,
+    and --apply sends the org's claim nothing."""
+    assert wanted.POLICY()["org"]["oidc_default_subject"] is True
+    fake = FakeGitHub(routes={f"^{ORG_SUB}$": lambda m, p, b: answer(None, p)})
+    r = gs.run(argv, fake)
+    item = r.one(ORG, "OIDC subject claim")
+    assert item[1] == "✔", item
+    assert "immutable" not in blob(item), item
+    assert [c for c in fake.writes() if c[1] == ORG_SUB] == []

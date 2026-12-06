@@ -257,12 +257,19 @@ def code_quality(state: str) -> Answer:
 
 
 def no_oidc_template(fake: FakeGitHub, path: str) -> Any:
-    """An org's OIDC claim: GitHub's 404 meaning the default template."""
+    """An org's OIDC claim, never changed: GitHub's 404 meaning the default
+    template."""
     org = path.split("/")[2]
     raise ApiError(
         404,
         f"No Actions OIDC custom sub claim template found for the organization {org}",
     )
+
+
+def immutable_default_claim(fake: FakeGitHub, path: str) -> Any:
+    """An org's OIDC claim once its immutable-claim box is ticked: GitHub's 200
+    with an empty body, meaning the default template."""
+    return None
 
 
 SPACE_NUMBER = 3
@@ -404,7 +411,7 @@ def defaults_table() -> list[tuple[str, Answer]]:
             r"^/organizations/[^/]+/actions/cache/storage-limit$",
             const({size: op["actions_cache"][size]}),
         ),
-        (rf"{o}/actions/oidc/customization/sub$", no_oidc_template),
+        (rf"{o}/actions/oidc/customization/sub$", immutable_default_claim),
         (rf"{o}/actions/oidc/customization/properties/repo$", const([])),
         (rf"{o}/interaction-limits/pulls/creation-cap$", const(op["pr_creation_cap"])),
         (rf"{o}/actions/policies$", const({"total_count": 0, "policies": []})),
