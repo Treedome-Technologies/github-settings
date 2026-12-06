@@ -30,6 +30,7 @@ from github_settings.github import (
     run_audits,
     secret_names,
     section,
+    space_collaborators,
     unallowed_packages,
     unexpected,
 )
@@ -168,6 +169,13 @@ def personal_audits(
             lambda: unexpected(
                 secret_names(api, "/user/codespaces/secrets"),
                 pol["allowed_codespaces_secrets"],
+            ),
+        ),
+        (
+            "Copilot Spaces collaborators: only allowed_space_collaborators",
+            lambda: unexpected(
+                space_collaborators(api, f"/users/{user.get('login')}"),
+                pol["allowed_space_collaborators"],
             ),
         ),
         (

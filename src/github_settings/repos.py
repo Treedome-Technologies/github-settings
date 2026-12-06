@@ -23,6 +23,7 @@ from github_settings.github import (
     Api,
     ApiError,
     Audit,
+    Skip,
     Step,
     absent,
     diff,
@@ -79,6 +80,18 @@ TAG_RULESET_NAME = "tags"
 # Attachment states of a code security configuration that mean the repo has
 # it (GET /repos/OWNER/REPO/code-security-configuration).
 ATTACHED = ("attached", "enforced")
+# Configuration fields a private repo gets only with GitHub Secret Protection
+# (secret_scanning*) or Code Security (code_scanning*), the two products
+# GitHub Advanced Security (advanced_security) was split into; the REST
+# description says an attach without the licenses enables "only free
+# features". Dependency graph, Dependabot and private vulnerability reporting
+# are free.
+PAID_FEATURES = ("advanced_security", "code_scanning", "secret_scanning")
+PAID_SKIP = (
+    "needs Secret Protection or Code Security for private repos (the org's plan "
+    "is Free)"
+)
+ARCHIVED_SKIP = "archived: not attached (GitHub refuses changes to archived repos)"
 
 # App ID of GitHub Actions: required checks only count when Actions reports them,
 # so another app can't post a fake passing status under the same name.
@@ -783,6 +796,36 @@ def attachment_problems(found: Any, name: str) -> list[str]:
     return problems
 
 
+def attach_skip(api: Api, base: str, info: dict[str, Any]) -> None:
+    """
+    attach_skip
+
+    Leaves a repo out of the configuration attachment where GitHub would
+    refuse it (REQ-019): an archived repo, and a private repo of an org whose
+    plan is Free while the policy's configuration has paid features. An org
+    plan the token can't see leaves the repo in.
+
+    Args:
+        api (callable): The API function from make_api.
+        base (str): /repos/OWNER/REPO.
+        info (dict): The repo's GET /repos response.
+
+    Raises:
+        Skip: With why the repo is left out.
+        ApiError: If the org can't be read.
+    """
+    if info.get("archived"):
+        raise Skip(ARCHIVED_SKIP)
+    if kind(info)[0]:
+        return
+    want = policy.POLICY["org"]["code_security_configuration"]
+    if not any(k.startswith(PAID_FEATURES) and v == "enabled" for k, v in want.items()):
+        return
+    org = api("GET", f"/orgs/{base.split('/')[2]}") or {}
+    if (org.get("plan") or {}).get("name") == "free":
+        raise Skip(PAID_SKIP)
+
+
 def check_step(
     api: Api,
     base: str,
@@ -833,6 +876,7 @@ def check_step(
             on = (api("GET", base + path) or {}).get("enabled")
         return diff({"enabled": body}, {"enabled": on})
     if method == "ATTACH":
+        attach_skip(api, base, info)
         return attachment_problems(api("GET", base + path), body)
     if method == "PUTS":
         found: list[str] = []
@@ -893,6 +937,7 @@ def apply_step(
     elif method == "ATTACH":
         # Only when it isn't attached yet: each attach starts an enablement
         # GitHub limits per org.
+        attach_skip(api, base, info)
         if attachment_problems(api("GET", base + path), body):
             org = base.split("/")[2]
             config = find_configuration(api, org, body)
@@ -905,6 +950,9 @@ def apply_step(
                 f"/orgs/{org}/code-security/configurations/{config['id']}/attach",
                 {"scope": "selected", "selected_repository_ids": [info["id"]]},
             )
+            status = (api("GET", base + path) or {}).get("status")
+            if status == "failed":
+                raise ApiError(0, "GitHub's attachment status is 'failed'")
     else:
         api(method, base + path, body)
 

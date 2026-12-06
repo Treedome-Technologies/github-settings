@@ -139,9 +139,10 @@ MUTATION_INPUT = {
 
 # How GitHub refuses a feature the account's or org's plan lacks (REQ-005), per
 # endpoint template: (status, message, what the plan needs). A refusal matches
-# when the status is the same (0: any status, where only the message was seen)
-# and the message holds the text. Seen with a read-only probe of a Free account
-# and org on 2026-12-05; any other refusal fails.
+# only with that exact status and message; a bare "Not Found" is listed only
+# for the org endpoints that answer a plan limit that way. Seen with a
+# read-only probe of a Free account and org on 2026-12-05; any other refusal
+# fails.
 NOT_FOUND = "Not Found"
 PAYMENT = (
     "Please ensure your account has a valid payment method on file to access this "
@@ -202,21 +203,6 @@ PLAN_LIMITS: dict[str, tuple[tuple[int, str, str], ...]] = {
         ),
     ),
     "/orgs/{org}/copilot/content_exclusion": ((404, NOT_FOUND, "Copilot Business"),),
-    # GitHub Free offers these on public repos only.
-    "/repos/{owner}/{repo}/interaction-limits/pulls/creation-cap": (
-        (405, "", "a public repo"),
-    ),
-    "/repos/{owner}/{repo}/interaction-limits/pulls/bypass-list": (
-        (405, "", "a public repo"),
-    ),
-    "/repos/{owner}/{repo}/code-scanning/ai-scan": (
-        (404, NOT_FOUND, "a public repo, or GitHub Code Security"),
-    ),
-    # A configuration with paid features attached to a private repo of a Free
-    # org.
-    "/orgs/{org}/code-security/configurations/{configuration_id}/attach": (
-        (0, "Not purchased", "Secret Protection or Code Security for private repos"),
-    ),
 }
 
 log = logging.getLogger(__name__)
@@ -304,7 +290,7 @@ def plan_limit(err: ApiError) -> str:
     """
     template = match(err.path, list(PLAN_LIMITS)) if err.path else None
     for status, message, needs in PLAN_LIMITS.get(template or "", ()):
-        if status in (0, err.status) and message in err.message:
+        if (status, message) == (err.status, err.message):
             return f"needs {needs} (GitHub: HTTP {err.status}: {err.message})"
     return ""
 
@@ -1024,6 +1010,32 @@ def hook_problems(hooks: Iterable[dict[str, Any]], allowed: Iterable[str]) -> li
         found += unexpected([name], allowed)
         if str(config.get("insecure_ssl", "0")) != "0":
             found.append(f"{name}: TLS verification off (insecure_ssl)")
+    return found
+
+
+def space_collaborators(api: Api, base: str) -> list[str]:
+    """
+    space_collaborators
+
+    Lists who can see or edit each Copilot Space of an org or user, as
+    "SPACE: ACTOR" (a user's login, or a team's slug). GitHub pages the
+    spaces by cursor, so a full first page notes that more weren't read.
+
+    Args:
+        api (callable): The API function from make_api.
+        base (str): /orgs/ORG or /users/LOGIN.
+
+    Returns:
+        list[str]: "SPACE: ACTOR" entries.
+    """
+    spaces = (api("GET", f"{base}/copilot-spaces?per_page=100") or {}).get("spaces", [])
+    found = []
+    for space in spaces:
+        path = f"{base}/copilot-spaces/{int(space['number'])}/collaborators"
+        for actor in (api("GET", path) or {}).get("collaborators", []):
+            found.append(f"{space['name']}: {actor.get('login') or actor.get('slug')}")
+    if len(spaces) >= 100:
+        found.append("(more spaces not read)")
     return found
 
 

@@ -487,6 +487,19 @@
       "selected_repository_ids"
     ],
     "PUT /orgs/{org}/codespaces/secrets/{secret_name}/repositories/{repository_id}": [],
+    "PUT /orgs/{org}/copilot-spaces/{space_number}": [
+      "base_role",
+      "description",
+      "general_instructions",
+      "name",
+      "resources_attributes"
+    ],
+    "PUT /orgs/{org}/copilot-spaces/{space_number}/collaborators/{actor_type}/{actor_identifier}": [
+      "role"
+    ],
+    "PUT /orgs/{org}/copilot-spaces/{space_number}/resources/{space_resource_id}": [
+      "metadata"
+    ],
     "PUT /orgs/{org}/copilot/code-review/runner": [
       "allow_repository_customization",
       "runner_group_name",
@@ -777,6 +790,9 @@
     "DELETE /orgs/{org}/codespaces/access/selected_users",
     "DELETE /orgs/{org}/codespaces/secrets/{secret_name}",
     "DELETE /orgs/{org}/codespaces/secrets/{secret_name}/repositories/{repository_id}",
+    "DELETE /orgs/{org}/copilot-spaces/{space_number}",
+    "DELETE /orgs/{org}/copilot-spaces/{space_number}/collaborators/{actor_type}/{actor_identifier}",
+    "DELETE /orgs/{org}/copilot-spaces/{space_number}/resources/{space_resource_id}",
     "DELETE /orgs/{org}/copilot/billing/selected_teams",
     "DELETE /orgs/{org}/copilot/billing/selected_users",
     "DELETE /orgs/{org}/copilot/coding-agent/permissions/repositories/{repository_id}",
@@ -962,6 +978,9 @@
     "PUT /orgs/{org}/codespaces/secrets/{secret_name}",
     "PUT /orgs/{org}/codespaces/secrets/{secret_name}/repositories",
     "PUT /orgs/{org}/codespaces/secrets/{secret_name}/repositories/{repository_id}",
+    "PUT /orgs/{org}/copilot-spaces/{space_number}",
+    "PUT /orgs/{org}/copilot-spaces/{space_number}/collaborators/{actor_type}/{actor_identifier}",
+    "PUT /orgs/{org}/copilot-spaces/{space_number}/resources/{space_resource_id}",
     "PUT /orgs/{org}/copilot/code-review/runner",
     "PUT /orgs/{org}/copilot/coding-agent/permissions",
     "PUT /orgs/{org}/copilot/coding-agent/permissions/repositories",
@@ -1229,6 +1248,12 @@
       "secrets",
       "total_count"
     ],
+    "/orgs/{org}/copilot-spaces": [
+      "spaces"
+    ],
+    "/orgs/{org}/copilot-spaces/{space_number}/collaborators": [
+      "collaborators"
+    ],
     "/orgs/{org}/copilot/billing": [
       "cli",
       "ide_chat",
@@ -1237,6 +1262,17 @@
       "public_code_suggestions",
       "seat_breakdown",
       "seat_management_setting"
+    ],
+    "/orgs/{org}/copilot/code-review/runner": [
+      "allow_repository_customization",
+      "configured_by",
+      "runner_group_name",
+      "runner_labels",
+      "runner_type"
+    ],
+    "/orgs/{org}/copilot/code-review/settings": [
+      "available_review_efforts",
+      "default_review_effort"
     ],
     "/orgs/{org}/copilot/coding-agent/permissions": [
       "enabled_repositories",
@@ -1319,6 +1355,11 @@
       "source_type",
       "target",
       "updated_at"
+    ],
+    "/orgs/{org}/secret-scanning/pattern-configurations": [
+      "custom_pattern_overrides",
+      "pattern_config_version",
+      "provider_pattern_overrides"
     ],
     "/orgs/{org}/settings/immutable-releases": [
       "enforced_repositories",
@@ -1751,6 +1792,12 @@
       "expires_at",
       "limit",
       "origin"
+    ],
+    "/users/{username}/copilot-spaces": [
+      "spaces"
+    ],
+    "/users/{username}/copilot-spaces/{space_number}/collaborators": [
+      "collaborators"
     ]
   }
 }

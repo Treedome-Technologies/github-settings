@@ -95,6 +95,13 @@ API_READS = (
     "/orgs/{org}/copilot/billing",
     "/orgs/{org}/copilot/coding-agent/permissions",
     "/orgs/{org}/copilot/policies/code-review",
+    "/orgs/{org}/copilot/code-review/runner",
+    "/orgs/{org}/copilot/code-review/settings",
+    "/orgs/{org}/secret-scanning/pattern-configurations",
+    "/orgs/{org}/copilot-spaces",
+    "/orgs/{org}/copilot-spaces/{space_number}/collaborators",
+    "/users/{username}/copilot-spaces",
+    "/users/{username}/copilot-spaces/{space_number}/collaborators",
     "/organizations/{org}/settings/billing/budgets",
     "/organizations/{org}/actions/cache/retention-limit",
     "/organizations/{org}/actions/cache/storage-limit",
@@ -169,8 +176,6 @@ UNWATCHED_CATEGORIES = {
     # Commit comments, git refs and objects: repo content.
     "commits",
     "git",
-    # Copilot Spaces: content (SETTINGS.md → Not settings).
-    "copilot-spaces",
     # Dependency snapshots submitted to the graph, and SBOM exports: data.
     "dependency-graph",
     # Gists are content; the gist allowlists only read them.

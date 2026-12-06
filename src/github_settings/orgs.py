@@ -40,6 +40,7 @@ from github_settings.github import (
     run_steps,
     secret_names,
     section,
+    space_collaborators,
     unallowed_packages,
     unexpected,
     variable_names,
@@ -56,6 +57,10 @@ PUSH_LINK_PAGE = "Advanced Security → Global settings"
 MEMBERSHIP_LABEL = "your public membership"
 CONFIGURATION_LABEL = "code security configuration"
 COPILOT_REVIEW_LABEL = "Copilot code review policy"
+EFFORT_LABEL = "Copilot code review default effort"
+# The effort that clears the org's own value, back to GitHub's default (the
+# policy's "").
+INHERIT_EFFORT = "inherit"
 OIDC_LABEL = "OIDC subject claim"
 
 # GitHub's API can only set the org's immutable OIDC subject with a custom
@@ -65,6 +70,8 @@ OIDC_BY_HAND = (
     "the API can't set this without a custom claim template: change it by hand "
     "(Settings → Actions → OIDC)"
 )
+# GitHub's 404 message when the org has no custom claim template (its default).
+NO_OIDC_TEMPLATE = "No Actions OIDC custom sub claim template found"
 
 # The org check only the app run can read: GitHub lists fine-grained tokens
 # with org access only to GitHub Apps.
@@ -162,6 +169,7 @@ def org_plan(org: str, me: str = "") -> list[Step]:
         org_change; a SKIP step only prints a skip line.
     """
     pol = policy.POLICY["org"]
+    review = pol["copilot_code_review"]
     base = f"/orgs/{org}"
     actions = f"{base}/actions/permissions"
     sources = pol["allowed_action_sources"]
@@ -285,9 +293,15 @@ def org_plan(org: str, me: str = "") -> list[Step]:
         ),
         (
             COPILOT_REVIEW_LABEL,
-            "PUT",
-            f"{base}/copilot/policies/code-review",
-            pol["copilot_code_review"],
+            "PUTS",
+            "",
+            {
+                f"{base}/copilot/policies/code-review": {"state": review["state"]},
+                f"{base}/copilot/code-review/runner": {
+                    k: review[k]
+                    for k in ("runner_type", "allow_repository_customization")
+                },
+            },
         ),
         (
             "pull request creation cap",
@@ -312,8 +326,15 @@ def org_preference_plan(org: str) -> list[Step]:
         puts each body of its {path: body} map.
     """
     cache = policy.POLICY["org"]["actions_cache"]
+    effort = policy.POLICY["org"]["copilot_review"]["effort"]
     base = f"/organizations/{org}/actions/cache"
     return [
+        (
+            EFFORT_LABEL,
+            "PATCH",
+            f"/orgs/{org}/copilot/code-review/settings",
+            {"default_review_effort": effort},
+        ),
         (
             "Actions cache retention and storage limits",
             "PUTS",
@@ -326,7 +347,7 @@ def org_preference_plan(org: str) -> list[Step]:
                     "max_cache_size_gb": cache["max_cache_size_gb"]
                 },
             },
-        )
+        ),
     ]
 
 
@@ -618,7 +639,9 @@ def oidc_problems(api: Api, path: str, want: dict[str, Any]) -> list[str]:
     oidc_problems
 
     Compares the org's OIDC subject claim with the policy. With no custom
-    template GitHub answers 404: its default claim, without immutable IDs.
+    template GitHub answers 404 with a message starting NO_OIDC_TEMPLATE
+    (then "for the organization ORG"): its default claim,
+    without immutable IDs. Any other 404 fails.
 
     Args:
         api (callable): The API function from make_api.
@@ -628,7 +651,12 @@ def oidc_problems(api: Api, path: str, want: dict[str, Any]) -> list[str]:
     Returns:
         list[str]: What differs, with any custom template's claim keys.
     """
-    custom = absent(api, path)
+    try:
+        custom = api("GET", path)
+    except ApiError as err:
+        if err.status != 404 or not err.message.startswith(NO_OIDC_TEMPLATE):
+            raise
+        custom = None
     current = {
         "use_default": custom is None,
         "use_immutable_subject": bool((custom or {}).get("use_immutable_subject")),
@@ -667,13 +695,20 @@ def org_check(api: Api, org: str, step: Step) -> list[str]:
         return dependabot_problems(api, path, body)
     if method == "OIDC":
         return oidc_problems(api, path, body)
+    if label in (COPILOT_REVIEW_LABEL, EFFORT_LABEL) and RUN["app"]:
+        raise Skip(APP_UNREADABLE)
     if method == "PUTS":
-        return [d for sub, want in body.items() for d in diff(want, api("GET", sub))]
-    if label == COPILOT_REVIEW_LABEL:
-        if RUN["app"]:
-            raise Skip(APP_UNREADABLE)
-        current = api("GET", path) or {}
-        return diff(body, {"state": current.get("configured_state")})
+        found = []
+        for sub, want in body.items():
+            have = api("GET", sub) or {}
+            if sub.endswith("/policies/code-review"):
+                have = {"state": have.get("configured_state")}
+            found += diff(want, have)
+        return found
+    if label == EFFORT_LABEL:
+        setting = (api("GET", path) or {}).get("default_review_effort") or {}
+        have = setting.get("configured") or ""
+        return diff(body, {"default_review_effort": have})
     found = diff(body, current := api("GET", path))
     link = "secret_scanning_push_protection_custom_link"
     if (
@@ -701,7 +736,10 @@ def org_change(api: Api, org: str, step: Step) -> list[str]:
         list[str]: What's still wrong: a budget product that failed, or an
         OIDC claim the API can't set.
     """
-    _, method, path, body = step
+    label, method, path, body = step
+    if label == EFFORT_LABEL:
+        effort = body["default_review_effort"] or INHERIT_EFFORT
+        body = {"default_review_effort": effort}
     if method == "BUDGETS":
         return apply_budgets(api, path)
     if method == "CONFIG":
@@ -763,13 +801,66 @@ def ip_allow_list_problems(api: Api, org: str) -> list[str]:
     return unexpected(entries, policy.POLICY["org"]["allowed_ip_entries"])
 
 
+def secret_patterns(api: Api, base: str) -> list[str]:
+    """
+    secret_patterns
+
+    Lists the org's own secret scanning patterns, and the patterns (GitHub's
+    and the org's) whose push protection setting the org has overridden: an
+    override is an entry whose setting differs from its default.
+
+    Args:
+        api (callable): The API function from make_api.
+        base (str): /orgs/ORG.
+
+    Returns:
+        list[str]: Pattern names.
+    """
+    found = [
+        p["name"] for p in api("GET", f"{base}/secret-scanning/custom-patterns") or []
+    ]
+    configs = api("GET", f"{base}/secret-scanning/pattern-configurations") or {}
+    for key in ("provider_pattern_overrides", "custom_pattern_overrides"):
+        found += [
+            str(o.get("display_name") or o.get("slug"))
+            for o in configs.get(key) or []
+            if o.get("setting") != o.get("default_setting")
+        ]
+    return found
+
+
+def org_spaces(api: Api, base: str) -> list[str]:
+    """
+    org_spaces
+
+    Lists who can see or edit the org's Copilot Spaces. The app run skips it
+    when GitHub refuses the app's token.
+
+    Args:
+        api (callable): The API function from make_api.
+        base (str): /orgs/ORG.
+
+    Returns:
+        list[str]: "SPACE: ACTOR" entries.
+
+    Raises:
+        Skip: In the app run, when GitHub refuses the read.
+    """
+    try:
+        return space_collaborators(api, base)
+    except ApiError as err:
+        if RUN["app"] and err.status in (403, 404):
+            raise Skip(APP_UNREADABLE) from None
+        raise
+
+
 def secret_repos(api: Api, base: str) -> list[str]:
     """
     secret_repos
 
     Lists, for each org secret and variable shared with selected repos,
-    which repos those are. GitHub answers 409 for one not shared that way,
-    and 404 where the org has no Codespaces.
+    which repos those are; a failed read of those repos fails the check.
+    GitHub answers 404 where the org has no Codespaces.
 
     Args:
         api (callable): The API function from make_api.
@@ -790,16 +881,9 @@ def secret_repos(api: Api, base: str) -> list[str]:
             if entry.get("visibility") != "selected":
                 continue
             name = quote(entry["name"], safe="")
-            try:
-                repos = paged(
-                    api,
-                    f"{base}/{kind}/{name}/repositories?per_page=100",
-                    "repositories",
-                )
-            except ApiError as err:
-                if err.status != 409:
-                    raise
-                repos = []
+            repos = paged(
+                api, f"{base}/{kind}/{name}/repositories?per_page=100", "repositories"
+            )
             found += [f"{entry['name']}: {r['full_name']}" for r in repos]
     return found
 
@@ -1056,11 +1140,7 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
         (
             "custom secret patterns: only allowed_secret_patterns",
             lambda: unexpected(
-                [
-                    p["name"]
-                    for p in api("GET", f"{base}/secret-scanning/custom-patterns") or []
-                ],
-                pol["allowed_secret_patterns"],
+                secret_patterns(api, base), pol["allowed_secret_patterns"]
             ),
         ),
         (
@@ -1196,6 +1276,12 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
                     )
                     is not None
                 },
+            ),
+        ),
+        (
+            "Copilot Spaces collaborators: only allowed_space_collaborators",
+            lambda: unexpected(
+                org_spaces(api, base), pol["allowed_space_collaborators"]
             ),
         ),
     ]

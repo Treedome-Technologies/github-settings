@@ -825,8 +825,9 @@ def test_ip_allow_list_entries_checked_only_when_on() -> None:
 
 
 def test_org_secret_repos_for_selected_secrets() -> None:
-    """REQ-009: secrets and variables shared with selected repos name them; 409
-    means none, and Codespaces' 404 means the org has none."""
+    """REQ-009, REQ-021: secrets and variables shared with selected repos name
+    them; Codespaces' 404 means the org has none, and any other refusal (a 409
+    included) fails."""
     base = "/orgs/o"
 
     def api(method: str, path: str, body: Any = None) -> Any:
@@ -844,7 +845,7 @@ def test_org_secret_repos_for_selected_secrets() -> None:
         if path == f"{base}/actions/variables?per_page=100":
             return {"variables": [{"name": "V", "visibility": "selected"}]}
         if "/actions/variables/V/" in path:
-            raise ApiError(409, "Conflict")
+            return {"repositories": []}
         return None
 
     assert orgs.secret_repos(api, base) == ["A B: o/r"]
@@ -857,7 +858,11 @@ def test_org_secret_repos_for_selected_secrets() -> None:
 
         return call
 
-    for status, where in ((500, "/codespaces/"), (500, "/A%20B/")):
+    for status, where in (
+        (500, "/codespaces/"),
+        (500, "/A%20B/"),
+        (409, "/actions/variables/V/"),
+    ):
         with pytest.raises(ApiError):
             orgs.secret_repos(broken(status, where), base)
 
@@ -1141,3 +1146,218 @@ def test_live_answers_matched_to_templates() -> None:
     apicheck.note_fields("/nowhere", {"a": 1})
     assert not apicheck.UNKNOWN
     apicheck.reset()
+
+
+def config_api(
+    plan: Any, status: Any = None, calls: list[tuple[str, str, Any]] | None = None
+) -> github.Api:
+    """An org o on plan, with configuration B (id 1) and repo r unattached;
+    after an attach, the attachment reads status."""
+    sent = [] if calls is None else calls
+
+    def api(method: str, path: str, body: Any = None) -> Any:
+        sent.append((method, path, body))
+        if path == "/orgs/o":
+            return {"plan": plan} if plan else {}
+        if path.startswith("/orgs/o/code-security/configurations?"):
+            return [{"name": "B", "id": 1}]
+        if path.endswith("/code-security-configuration"):
+            attached = any(m == "POST" for m, _, _ in sent)
+            return {"status": status} if attached else None
+        return None
+
+    return api
+
+
+PRIVATE = {"id": 9, "visibility": "private", "owner": {"type": "Organization"}}
+PAID = {"advanced_security": "enabled", "secret_scanning": "disabled"}
+FREE_ONLY = {"advanced_security": "disabled", "dependabot_alerts": "enabled"}
+
+
+def test_attach_left_out_where_github_refuses() -> None:
+    """REQ-005, REQ-019: archived repos aren't attached, and a private repo of a
+    Free org skips by plan when the configuration has paid features."""
+    path = "/code-security-configuration"
+    base = "/repos/o/r"
+    with pytest.raises(github.Skip, match="archived"):
+        repos.check_step(
+            config_api(None), base, {"archived": True}, "ATTACH", path, "B"
+        )
+    config = policy.POLICY["org"]["code_security_configuration"]
+    with mock.patch.dict(config, PAID):
+        for step in (repos.check_step, repos.apply_step):
+            with pytest.raises(github.Skip, match="Secret Protection"):
+                step(config_api({"name": "free"}), base, PRIVATE, "ATTACH", path, "B")
+        # A paid plan, or one the token can't see, leaves the repo in.
+        for plan in ({"name": "team"}, None):
+            found = repos.check_step(
+                config_api(plan), base, PRIVATE, "ATTACH", path, "B"
+            )
+            assert found == ["configuration: want 'B', have none attached"]
+    calls: list[tuple[str, str, Any]] = []
+    with mock.patch.dict(config, FREE_ONLY, clear=True):
+        repos.check_step(
+            config_api({"name": "free"}, calls=calls),
+            base,
+            PRIVATE,
+            "ATTACH",
+            path,
+            "B",
+        )
+    assert ("GET", "/orgs/o", None) not in calls
+
+
+def test_attach_reads_the_status_back() -> None:
+    """REQ-019: an attach GitHub reports as failed fails; one under way passes."""
+    path = "/code-security-configuration"
+    public = {"id": 9, "visibility": "public"}
+    with pytest.raises(ApiError, match="failed"):
+        repos.apply_step(
+            config_api(None, "failed"), "/repos/o/r", public, "ATTACH", path, "B"
+        )
+    repos.apply_step(
+        config_api(None, "attaching"), "/repos/o/r", public, "ATTACH", path, "B"
+    )
+
+
+def test_org_oidc_default_only_with_githubs_message() -> None:
+    """REQ-021: only GitHub's "no template" 404 means the default claim."""
+    path = "/orgs/o/actions/oidc/customization/sub"
+    want = {"use_default": True, "use_immutable_subject": False}
+
+    def refusing(message: str) -> github.Api:
+        def api(method: str, p: str, body: Any = None) -> Any:
+            raise ApiError(404, message)
+
+        return api
+
+    assert orgs.oidc_problems(refusing(orgs.NO_OIDC_TEMPLATE), path, want) == []
+    with pytest.raises(ApiError):
+        orgs.oidc_problems(refusing("Not Found"), path, want)
+    with pytest.raises(ApiError):
+        github.absent(lambda *a: (_ for _ in ()).throw(ApiError(500, "x")), "/x")
+
+
+def spaces_api(count: int, fail: int = 0) -> github.Api:
+    """count spaces, each shared with a user and a team; fail refuses all."""
+
+    def api(method: str, path: str, body: Any = None) -> Any:
+        if fail:
+            raise ApiError(fail, "no")
+        if path.endswith("/collaborators"):
+            return {"collaborators": [{"login": "eve"}, {"slug": "ops"}]}
+        return {"spaces": [{"number": n, "name": f"S{n}"} for n in range(count)]}
+
+    return api
+
+
+def test_copilot_space_collaborators(monkeypatch: pytest.MonkeyPatch) -> None:
+    """REQ-009: every Space's people and teams, as SPACE: ACTOR; a full page
+    says more weren't read; the app run skips an org it can't read."""
+    assert github.space_collaborators(spaces_api(1), "/orgs/o") == [
+        "S0: eve",
+        "S0: ops",
+    ]
+    found = github.space_collaborators(spaces_api(100), "/users/me")
+    assert found[-1] == "(more spaces not read)"
+    with pytest.raises(ApiError):
+        orgs.org_spaces(spaces_api(0, 403), "/orgs/o")
+    monkeypatch.setitem(github.RUN, "app", True)
+    with pytest.raises(github.Skip):
+        orgs.org_spaces(spaces_api(0, 403), "/orgs/o")
+    with pytest.raises(ApiError):
+        orgs.org_spaces(spaces_api(0, 500), "/orgs/o")
+    audits = dict(account.personal_audits(spaces_api(1), {"login": "me"}))
+    with mock.patch.dict(
+        policy.POLICY["account"], {"allowed_space_collaborators": ["S0: ops"]}
+    ):
+        assert audits[
+            "Copilot Spaces collaborators: only allowed_space_collaborators"
+        ]() == github.unexpected(["S0: eve"], [])
+
+
+def test_secret_pattern_overrides_count_by_name() -> None:
+    """REQ-009: the org's patterns and every override (a setting unlike its
+    default) are named."""
+    configs = {
+        "provider_pattern_overrides": [
+            {
+                "display_name": "PAT",
+                "setting": "disabled",
+                "default_setting": "enabled",
+            },
+            {
+                "display_name": "Kept",
+                "setting": "enabled",
+                "default_setting": "enabled",
+            },
+        ],
+        "custom_pattern_overrides": [
+            {"slug": "mine", "setting": "enabled", "default_setting": "disabled"}
+        ],
+    }
+
+    def api(method: str, path: str, body: Any = None) -> Any:
+        if path.endswith("/custom-patterns"):
+            return [{"name": "Own"}]
+        return configs
+
+    assert orgs.secret_patterns(api, "/orgs/o") == ["Own", "PAT", "mine"]
+
+
+def test_copilot_code_review_policy_runner_and_effort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """REQ-010, REQ-014: the review policy and its runner, and the default
+    effort ("" clears it to GitHub's default), are checked and set."""
+    review = {
+        "state": "disabled",
+        "runner_type": "standard",
+        "allow_repository_customization": False,
+    }
+    monkeypatch.setitem(policy.POLICY["org"], "copilot_code_review", review)
+    monkeypatch.setitem(policy.POLICY["org"], "copilot_review", {"effort": ""})
+    step = next(s for s in orgs.org_plan("o") if s[0] == orgs.COPILOT_REVIEW_LABEL)
+    effort = next(s for s in orgs.org_preference_plan("o") if s[0] == orgs.EFFORT_LABEL)
+    answers = {
+        "/orgs/o/copilot/policies/code-review": {"configured_state": "enabled"},
+        "/orgs/o/copilot/code-review/runner": {
+            "runner_type": "labeled",
+            "allow_repository_customization": False,
+        },
+        "/orgs/o/copilot/code-review/settings": {
+            "default_review_effort": {"configured": "lite"}
+        },
+    }
+    calls: list[tuple[str, str, Any]] = []
+
+    def api(method: str, path: str, body: Any = None) -> Any:
+        calls.append((method, path, body))
+        return answers.get(path)
+
+    assert orgs.org_check(api, "o", step) == [
+        "state: want 'disabled', have 'enabled'",
+        "runner_type: want 'standard', have 'labeled'",
+    ]
+    assert orgs.org_check(api, "o", effort) == [
+        "default_review_effort: want '', have 'lite'"
+    ]
+    orgs.org_change(api, "o", step)
+    orgs.org_change(api, "o", effort)
+    assert [c for c in calls if c[0] != "GET"] == [
+        ("PUT", "/orgs/o/copilot/policies/code-review", {"state": "disabled"}),
+        (
+            "PUT",
+            "/orgs/o/copilot/code-review/runner",
+            {"runner_type": "standard", "allow_repository_customization": False},
+        ),
+        (
+            "PATCH",
+            "/orgs/o/copilot/code-review/settings",
+            {"default_review_effort": "inherit"},
+        ),
+    ]
+    monkeypatch.setitem(github.RUN, "app", True)
+    for s in (step, effort):
+        with pytest.raises(github.Skip):
+            orgs.org_check(api, "o", s)
