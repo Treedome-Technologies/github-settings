@@ -1407,3 +1407,39 @@ def test_app_run_skips_steps_whose_read_needs_write(
         step = next(s for s in orgs.org_plan("o") if s[2].endswith(path))
         with pytest.raises(github.Skip):
             orgs.org_check(mock.Mock(), "o", step)
+
+
+RULESETS_PRO = (
+    "Upgrade to GitHub Pro or make this repository public to enable this feature."
+)
+CODE_SCANNING_OFF = (
+    "Code scanning is not enabled for this repository. Please enable code "
+    "scanning in the repository settings."
+)
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_private_free_repo_skips_rulesets_and_code_scanning(apply: bool) -> None:
+    """REQ-005: on a private Free repo, every ruleset line and CodeQL default
+    setup skip by plan, and --apply never writes a ruleset there."""
+    calls: list[tuple[str, str]] = []
+
+    def raw(method: str, path: str, body: Any = None) -> Any:
+        calls.append((method, path))
+        if "/rulesets" in path:
+            raise ApiError(403, RULESETS_PRO)
+        if path.endswith("/code-scanning/default-setup"):
+            raise ApiError(403, CODE_SCANNING_OFF)
+        if path == "/repos/me/p":
+            return {"visibility": "private", "owner": {"login": "me"}}
+        return [] if "page=" in path else {}
+
+    api = github.naming_paths(raw)
+    assert repos.current_extras(api, "/repos/me/p") == ([], 0)
+    lines, patch = recorded(github)
+    with patch, mock.patch.object(repos, "item"):
+        (repos.run if apply else repos.report)(api, "me/p", [], 0, "me")
+    github.RESULTS.clear()
+    skipped = {t.split(":")[0] for s, t, _ in lines if s == "skip"}
+    assert {repos.RULESET_STEP, "ruleset on tags", repos.CODEQL_STEP} <= skipped
+    assert not any(m != "GET" and "/rulesets" in p for m, p in calls)

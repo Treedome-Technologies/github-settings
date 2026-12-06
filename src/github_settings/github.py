@@ -203,6 +203,29 @@ PLAN_LIMITS: dict[str, tuple[tuple[int, str, str], ...]] = {
         ),
     ),
     "/orgs/{org}/copilot/content_exclusion": ((404, NOT_FOUND, "Copilot Business"),),
+    # Private repos on GitHub Free (probed 2026-12-06).
+    "/repos/{owner}/{repo}/rulesets": (
+        (
+            403,
+            "Upgrade to GitHub Pro or make this repository public to enable this "
+            "feature.",
+            "GitHub Pro or Team",
+        ),
+    ),
+    "/repos/{owner}/{repo}/code-scanning/default-setup": (
+        (
+            403,
+            "Code scanning is not enabled for this repository. Please enable code "
+            "scanning in the repository settings.",
+            "Code Security",
+        ),
+        (
+            403,
+            "Advanced Security must be enabled for this repository to use code "
+            "scanning.",
+            "Code Security",
+        ),
+    ),
 }
 
 log = logging.getLogger(__name__)

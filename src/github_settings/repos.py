@@ -38,6 +38,7 @@ from github_settings.github import (
     listed,
     names,
     paged,
+    plan_limit,
     preferences,
     run_audits,
     run_steps,
@@ -680,9 +681,10 @@ def current_extras(
     try:
         ruleset = find_ruleset(api, base)
     except ApiError as err:
-        # 404: no ruleset yet. Any other error must fail the ruleset step, not
-        # quietly drop the repo's own required checks.
-        if err.status == 404:
+        # 404: no ruleset yet; a plan refusal (REQ-005): the ruleset step
+        # itself becomes a plan skip. Any other error must fail the ruleset
+        # step, not quietly drop the repo's own required checks.
+        if err.status == 404 or plan_limit(err):
             return [], 0
         raise
     if not ruleset:
