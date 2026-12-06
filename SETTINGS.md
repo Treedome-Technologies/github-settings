@@ -122,7 +122,7 @@ Applies to: every repo of that kind, forks and archived repos included (archived
 | Org | variables (Actions, Agents): only allowed_variables | reported | org | Org variables, plain text shared with repos. | Free |
 | Org | secrets and variables reaching selected repos: only allowed_secret_repos | reported | org | For each org secret or variable shared with selected repos, which repos those are. | Free |
 | Org | Dependabot private registries: only allowed_private_registries (Settings → Secrets and variables → Private registries) | reported | org | Private registries, which store credentials Dependabot uses. | Free |
-| Org | OIDC subject claim | managed | org | GitHub's default subject claim or a custom template for the org's workflows (`org.oidc_default_subject`), and whether the claim uses immutable IDs that survive a rename (`org.oidc_immutable_subject`). | Free |
+| Org | OIDC subject claim | managed | org | GitHub's default subject claim or a custom template for the org's workflows (`org.oidc_default_subject`). | Free |
 | Org | OIDC custom property claims: only allowed_oidc_properties | reported | org | Custom properties added to the org's OIDC tokens, which cloud providers may trust. | Free |
 | Org | packages: only allowed_packages | reported | org | The org's packages, each with its own visibility. The app can't read packages, so only the terminal run checks them. | Free |
 | Org | fine-grained tokens and requests with org access: only allowed_tokens (app run) | reported | org | Fine-grained tokens that can reach the org, or ask to; only a GitHub App can read these lists, so the daily app run checks them and the terminal run skips them. | Free |
@@ -221,6 +221,7 @@ Neither GitHub's REST nor its GraphQL API can read these, so the tool doesn't pr
 | Packages → package creation visibility, default package settings | GitHub's defaults | Who can publish packages, and their access defaults. |
 | Copilot → automations, partner agents, Internet access | off | Copilot features beyond the readable policies. |
 | Actions → custom images, standard hosted runners, live debugging on self-hosted runners | GitHub's defaults | Actions features beyond the readable settings. |
+| Actions → OIDC → Use immutable subject claim | on | Whether the org's OIDC tokens use immutable IDs that survive a rename. GitHub's API answers without it once it's ticked, and can set it only by replacing the default claim with a custom template. |
 | Billing → billing managers, included usage alerts | none; on | Who sees billing, and usage warnings. |
 | Audit log → display IP addresses | on | Whether the audit log shows where actions came from. |
 | Product guidance emails, in-product messages, scheduled reminders | GitHub's defaults | Messages from GitHub. |

@@ -96,8 +96,6 @@ allowed_issue_types = []            # names
 allowed_issue_fields = []           # names
 # GitHub's default OIDC subject claim (true) or a custom template (false).
 oidc_default_subject = true
-# OIDC subject claims use immutable IDs, which survive a rename.
-oidc_immutable_subject = true
 # Your own membership shown on your profile.
 public_membership = false
 # Release immutability for the org's repos: "all", "none" or "selected".
