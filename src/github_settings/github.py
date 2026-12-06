@@ -275,6 +275,34 @@ class Skip(Exception):
     """
 
 
+# Why the app run skips a check: reading it needs write or admin access, or a
+# permission no GitHub App has (GitHub's "Permissions required for GitHub
+# Apps"), and the apps are read-only.
+APP_UNREADABLE = "checked by the terminal run (GitHub Apps can't read it)"
+
+
+def terminal_only(check: Callable[[], list[str]]) -> Callable[[], list[str]]:
+    """
+    terminal_only
+
+    Wraps a check no read-only app can read: the app run skips it without
+    trying, and the terminal run checks it.
+
+    Args:
+        check (callable): The check.
+
+    Returns:
+        callable: The check, or in the app run one that raises Skip.
+    """
+
+    def run() -> list[str]:
+        if RUN["app"]:
+            raise Skip(APP_UNREADABLE)
+        return check()
+
+    return run
+
+
 def plan_limit(err: ApiError) -> str:
     """
     plan_limit

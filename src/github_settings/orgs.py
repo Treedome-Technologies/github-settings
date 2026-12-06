@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from github_settings import policy
 from github_settings.github import (
+    APP_UNREADABLE,
     ORG_BANNER_QUERY,
     ORG_DOMAINS_QUERY,
     ORG_IP_ALLOW_LIST_QUERY,
@@ -41,6 +42,7 @@ from github_settings.github import (
     secret_names,
     section,
     space_collaborators,
+    terminal_only,
     unallowed_packages,
     unexpected,
     variable_names,
@@ -78,8 +80,9 @@ NO_OIDC_TEMPLATE = "No Actions OIDC custom sub claim template found"
 APP_ONLY_TOKENS_LABEL = (
     "fine-grained tokens and requests with org access: only allowed_tokens (app run)"
 )
-# GitHub doesn't let GitHub Apps read the org's Copilot code review policy.
-APP_UNREADABLE = "checked by the terminal run (GitHub Apps can't read it)"
+# Org steps whose read needs write access, which a read-only app can't have
+# (GitHub's "Permissions required for GitHub Apps"): the app run skips them.
+WRITE_ONLY_STEP_READS = ("/interaction-limits/pulls/creation-cap",)
 
 # A new budget's fixed fields: org-wide and per product, as product_budgets()
 # matches them; the policy gives the amount and alerting.
@@ -695,7 +698,10 @@ def org_check(api: Api, org: str, step: Step) -> list[str]:
         return dependabot_problems(api, path, body)
     if method == "OIDC":
         return oidc_problems(api, path, body)
-    if label in (COPILOT_REVIEW_LABEL, EFFORT_LABEL) and RUN["app"]:
+    if RUN["app"] and (
+        label in (COPILOT_REVIEW_LABEL, EFFORT_LABEL)
+        or path.endswith(WRITE_ONLY_STEP_READS)
+    ):
         raise Skip(APP_UNREADABLE)
     if method == "PUTS":
         found = []
@@ -827,31 +833,6 @@ def secret_patterns(api: Api, base: str) -> list[str]:
             if o.get("setting") != o.get("default_setting")
         ]
     return found
-
-
-def org_spaces(api: Api, base: str) -> list[str]:
-    """
-    org_spaces
-
-    Lists who can see or edit the org's Copilot Spaces. The app run skips it
-    when GitHub refuses the app's token.
-
-    Args:
-        api (callable): The API function from make_api.
-        base (str): /orgs/ORG.
-
-    Returns:
-        list[str]: "SPACE: ACTOR" entries.
-
-    Raises:
-        Skip: In the app run, when GitHub refuses the read.
-    """
-    try:
-        return space_collaborators(api, base)
-    except ApiError as err:
-        if RUN["app"] and err.status in (403, 404):
-            raise Skip(APP_UNREADABLE) from None
-        raise
 
 
 def secret_repos(api: Api, base: str) -> list[str]:
@@ -1050,9 +1031,11 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
         ),
         (
             "org rulesets: only allowed_org_rulesets",
-            lambda: unexpected(
-                [r["name"] for r in api("GET", f"{base}/rulesets") or []],
-                pol["allowed_org_rulesets"],
+            terminal_only(
+                lambda: unexpected(
+                    [r["name"] for r in api("GET", f"{base}/rulesets") or []],
+                    pol["allowed_org_rulesets"],
+                )
             ),
         ),
         (
@@ -1061,9 +1044,11 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
         ),
         (
             "Actions policies: only allowed_actions_policies",
-            lambda: unexpected(
-                listed(api, f"{base}/actions/policies", "policies"),
-                pol["allowed_actions_policies"],
+            terminal_only(
+                lambda: unexpected(
+                    listed(api, f"{base}/actions/policies", "policies"),
+                    pol["allowed_actions_policies"],
+                )
             ),
         ),
         (
@@ -1233,12 +1218,16 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
         ),
         (
             "custom property apps: only allowed_property_apps",
-            lambda: unexpected(
-                [
-                    i["display_name"]
-                    for i in api("GET", f"{base}/properties/installations") or []
-                ],
-                pol["allowed_property_apps"],
+            # Reading it needs admin access ("External custom properties for
+            # repositories"), which a read-only app can't have.
+            terminal_only(
+                lambda: unexpected(
+                    [
+                        i["display_name"]
+                        for i in api("GET", f"{base}/properties/installations") or []
+                    ],
+                    pol["allowed_property_apps"],
+                )
             ),
         ),
         (
@@ -1281,7 +1270,7 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
         (
             "Copilot Spaces collaborators: only allowed_space_collaborators",
             lambda: unexpected(
-                org_spaces(api, base), pol["allowed_space_collaborators"]
+                space_collaborators(api, base), pol["allowed_space_collaborators"]
             ),
         ),
     ]
@@ -1393,14 +1382,18 @@ def org_preference_audits(api: Api, org: str) -> list[Audit]:
         ),
         (
             "announcement banner",
-            lambda: diff(
-                {"announcement_banner": pol["announcement_banner"]},
-                {
-                    "announcement_banner": org_node(api, ORG_BANNER_QUERY, org).get(
-                        "announcementBanner"
-                    )
-                    is not None
-                },
+            # No GitHub App permission covers the banner (GitHub's "Permissions
+            # required for GitHub Apps"), so a read-only app can't read it.
+            terminal_only(
+                lambda: diff(
+                    {"announcement_banner": pol["announcement_banner"]},
+                    {
+                        "announcement_banner": org_node(api, ORG_BANNER_QUERY, org).get(
+                            "announcementBanner"
+                        )
+                        is not None
+                    },
+                )
             ),
         ),
     ]

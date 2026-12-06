@@ -17,6 +17,7 @@ from github_settings import policy
 # The tool's GraphQL documents, which the API guard allows exactly, live in
 # github.py; re-exported here, where the repo steps use them.
 from github_settings.github import (
+    APP_UNREADABLE,
     REPO_MERGE_QUEUE_QUERY,
     REPO_SOCIAL_PREVIEW_QUERY,
     RUN,
@@ -42,6 +43,7 @@ from github_settings.github import (
     run_steps,
     secret_names,
     section,
+    terminal_only,
     unexpected,
     variable_names,
 )
@@ -60,6 +62,12 @@ from github_settings.orgs import find_configuration
 # Settings endpoints that answer 404 when the feature is off, instead of {"enabled":
 # false}.
 ENABLE_BY_PRESENCE = {"/vulnerability-alerts", "/immutable-releases"}
+# Repo steps whose read needs write access, which a read-only app can't have
+# (GitHub's "Permissions required for GitHub Apps"): the app run skips them.
+WRITE_ONLY_STEP_READS = {
+    "/interaction-limits/pulls/creation-cap",
+    "/code-quality/setup",
+}
 
 APP_UNREADABLE_LABEL = (
     "merge settings and ruleset bypass lists: checked by the terminal run "
@@ -853,7 +861,12 @@ def check_step(
 
     Returns:
         list[str]: Differences; empty when the setting matches.
+
+    Raises:
+        Skip: In the app run, for a setting whose read needs write access.
     """
+    if RUN["app"] and path in WRITE_ONLY_STEP_READS:
+        raise Skip(APP_UNREADABLE)
     if method == "GRAPHQL":
         # Discussions is readable over REST; the rest only over GraphQL.
         current = {"hasDiscussionsEnabled": info.get("has_discussions")}
@@ -1346,13 +1359,17 @@ def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list
         (
             is_public,
             "pull request cap bypass: only allowed_pr_cap_bypass",
-            lambda: unexpected(
-                [
-                    u["login"]
-                    for u in api("GET", f"{base}/interaction-limits/pulls/bypass-list")
-                    or []
-                ],
-                pol["allowed_pr_cap_bypass"],
+            terminal_only(
+                lambda: unexpected(
+                    [
+                        u["login"]
+                        for u in api(
+                            "GET", f"{base}/interaction-limits/pulls/bypass-list"
+                        )
+                        or []
+                    ],
+                    pol["allowed_pr_cap_bypass"],
+                )
             ),
         ),
         (
@@ -1391,9 +1408,11 @@ def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list
         (
             True,
             "Actions policies: only allowed_actions_policies",
-            lambda: unexpected(
-                listed(api, f"{base}/actions/policies", "policies"),
-                pol["allowed_actions_policies"],
+            terminal_only(
+                lambda: unexpected(
+                    listed(api, f"{base}/actions/policies", "policies"),
+                    pol["allowed_actions_policies"],
+                )
             ),
         ),
         (
@@ -1458,12 +1477,15 @@ def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list
         (
             True,
             "custom secret patterns: only allowed_secret_patterns",
-            lambda: unexpected(
-                [
-                    p["name"]
-                    for p in api("GET", f"{base}/secret-scanning/custom-patterns") or []
-                ],
-                pol["allowed_secret_patterns"],
+            terminal_only(
+                lambda: unexpected(
+                    [
+                        p["name"]
+                        for p in api("GET", f"{base}/secret-scanning/custom-patterns")
+                        or []
+                    ],
+                    pol["allowed_secret_patterns"],
+                )
             ),
         ),
         (

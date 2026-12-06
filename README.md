@@ -87,15 +87,15 @@ jobs:
 | Packages (account and orgs) | same PAT | `write:packages` → `read:packages` only: read-only |
 | Gists, public and secret | same PAT | **`gist`**: write-capable, only read |
 | Account Codespaces secrets | same PAT | **`codespace`**: write-capable, only read |
-| Daily check: every repo and org setting above (org budgets through Administration, your public membership through Members), plus the org's fine-grained token lists | Two private GitHub Apps, one per account (a private app installs only on its owner) | Read-only permissions listed below; each run mints 1-hour installation tokens. Can't read account settings, packages, repo Codespaces secrets, merge settings or ruleset bypass lists (GitHub shows the last three only with write access) |
+| Daily check: every repo and org setting above (org budgets through Administration, your public membership through Members), plus the org's fine-grained token lists | Two private GitHub Apps, one per account (a private app installs only on its owner) | Read-only permissions listed below; each run mints 1-hour installation tokens. Can't read account settings, packages, repo Codespaces secrets, merge settings or ruleset bypass lists (GitHub shows the last three only with write access), custom property apps (admin access only), Actions policies, org rulesets, the pull request creation cap and its bypass list, Code quality, repo custom secret patterns (GitHub lets an app read these only with write access) or the org's announcement banner (no app permission covers it) |
 
 Create the PAT at **Settings → Developer settings → Personal access tokens → Tokens (classic)**, with an expiry, keep it in a password manager, and tick only the boxes above. The everyday `gh` login is never read.
 
 ### The apps
 Create two apps: one under your account (**Settings → Developer settings → GitHub Apps → New GitHub App**) and one under the org (**org Settings → Developer settings → GitHub Apps**). For each:
 - **Homepage URL:** this repo. **Webhook:** untick *Active*. **Where can this GitHub App be installed?** *Only on this account*.
-- **Repository permissions, all Read-only:** Actions, Administration, Code scanning alerts, Contents, Custom properties, Dependabot secrets, Environments, Metadata, Pages, Secret scanning alerts, Secrets, Variables, Webhooks.
-- **Organization permissions, all Read-only** (org app only): Administration, Blocking users, Custom organization roles, Custom properties, GitHub Copilot Business, Issue Types, Members, Network configurations, Organization announcement banners, Organization dependabot secrets, Organization codespaces secrets, Organization private registries, Personal access tokens, Personal access token requests, Secrets, Self-hosted runners, Variables, Webhooks.
+- **Repository permissions, all Read-only:** Actions, Administration, Agent secrets, Agent variables, Code scanning alerts, Contents, Copilot agent settings, Custom properties, Dependabot secrets, Environments, Metadata, Pages, Secret scanning alerts, Secrets, Variables, Webhooks.
+- **Organization permissions, all Read-only** (org app only): Administration, Agent secrets, Agent variables, Blocking users, Copilot Spaces, Copilot agent settings, Copilot content exclusion, Custom organization roles, Custom properties, GitHub Copilot Business, Issue Fields, Issue Types, Members, Network configurations, Organization dependabot secrets, Organization codespaces secrets, Organization private registries, Personal access tokens, Personal access token requests, Secrets, Self-hosted runners, Variables, Webhooks.
 - **Account permissions:** none.
 - Generate a private key, then **Install App** on its account with **All repositories**.
 
@@ -104,14 +104,14 @@ In the repo that runs the daily check, under **Settings → Secrets and variable
 ## Guarantees
 
 - Never changes visibility: requests with a top-level `private`, `visibility` or `archived` key (for GraphQL, in its variables or their `input`) are refused before they're sent.
-- A check can't change anything: without `--apply`, every request but a GET or the tool's own GraphQL query is refused before it's sent. A GET never has a body or goes to GraphQL.
-- Sends GraphQL only its own fixed documents, matched exactly: the repo query, and with `--apply` the `updateRepository` mutation, whose input may hold only the repo's ID and the three settings REST can't change.
+- A check can't change anything: without `--apply`, every request but a GET or one of the tool's own GraphQL queries is refused before it's sent. A GET never has a body or goes to GraphQL.
+- Sends GraphQL only its own fixed documents, matched exactly: read-only queries for the settings REST can't read (a repo's issue creation policy and Sponsor button, merge queue and social preview; an org's domains, IP allow lists, notification restriction, SAML and announcement banner; your pronouns and status, pinned items and saved replies), and with `--apply` the `updateRepository` mutation, whose input may hold only the repo's ID and the three settings REST can't change.
 - Never renames, transfers or deletes: a repo's PATCH with `name`, a DELETE of a repo or org itself (also through the `/repositories/{id}` and `/organizations/{id}` aliases), and any request to GitHub's transfer endpoint (`/repos/{owner}/{repo}/transfer`) are refused before they're sent.
 - Sends only GET, POST, PUT, PATCH and DELETE; any other method is refused.
 - The CI run never runs in a public repo: `--ci` reads the repo in `GITHUB_REPOSITORY` before any check and refuses to start unless it's private, failing closed when the variable is unset or malformed, no token's owner matches, or the read fails.
 - By default the CI run can't change anything: `--ci --apply` refuses to start unless the policy sets `allow_ci_apply`, and the apps above are read-only.
 - Sends the token only to `https://api.github.com`: a path that could change the host is refused.
-- Safe to re-run: every write is idempotent; rulesets are matched by name and org budgets by product, and updated in place.
+- Safe to re-run: every write is idempotent; rulesets and the code security configuration are matched by name and org budgets by product, and updated in place; a repo is attached to the configuration only when it isn't already.
 - A failed step is logged and the run carries on, then exits 1.
 
 ## Security

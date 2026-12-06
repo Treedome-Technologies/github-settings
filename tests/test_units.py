@@ -1253,20 +1253,19 @@ def spaces_api(count: int, fail: int = 0) -> github.Api:
 
 def test_copilot_space_collaborators(monkeypatch: pytest.MonkeyPatch) -> None:
     """REQ-009: every Space's people and teams, as SPACE: ACTOR; a full page
-    says more weren't read; the app run skips an org it can't read."""
+    says more weren't read; a refusal fails, in the app run too."""
     assert github.space_collaborators(spaces_api(1), "/orgs/o") == [
         "S0: eve",
         "S0: ops",
     ]
     found = github.space_collaborators(spaces_api(100), "/users/me")
     assert found[-1] == "(more spaces not read)"
-    with pytest.raises(ApiError):
-        orgs.org_spaces(spaces_api(0, 403), "/orgs/o")
     monkeypatch.setitem(github.RUN, "app", True)
-    with pytest.raises(github.Skip):
-        orgs.org_spaces(spaces_api(0, 403), "/orgs/o")
+    label = "Copilot Spaces collaborators: only allowed_space_collaborators"
+    org_check = dict(orgs.org_audits(spaces_api(0, 403), "o"))[label]
     with pytest.raises(ApiError):
-        orgs.org_spaces(spaces_api(0, 500), "/orgs/o")
+        org_check()
+    monkeypatch.setitem(github.RUN, "app", False)
     audits = dict(account.personal_audits(spaces_api(1), {"login": "me"}))
     with mock.patch.dict(
         policy.POLICY["account"], {"allowed_space_collaborators": ["S0: ops"]}
@@ -1361,3 +1360,50 @@ def test_copilot_code_review_policy_runner_and_effort(
     for s in (step, effort):
         with pytest.raises(github.Skip):
             orgs.org_check(api, "o", s)
+
+
+@pytest.mark.parametrize(
+    ("label", "preference"),
+    [
+        ("custom property apps: only allowed_property_apps", False),
+        ("announcement banner", True),
+        ("org rulesets: only allowed_org_rulesets", False),
+        ("Actions policies: only allowed_actions_policies", False),
+    ],
+)
+def test_app_run_skips_what_no_read_only_app_can_read(
+    label: str, preference: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """REQ-027: reads needing write or admin access, and the banner (no app
+    permission), skip in the app run without a read; the terminal run reads."""
+    calls: list[str] = []
+
+    def api(method: str, path: str, body: Any = None) -> Any:
+        calls.append(path)
+        if path.endswith(("/installations", "/rulesets")):
+            return []
+        return {"data": {"organization": {"announcementBanner": None}}}
+
+    audits = orgs.org_preference_audits if preference else orgs.org_audits
+    monkeypatch.setitem(github.RUN, "app", True)
+    with pytest.raises(github.Skip):
+        dict(audits(api, "o"))[label]()
+    assert calls == []
+    monkeypatch.setitem(github.RUN, "app", False)
+    dict(audits(api, "o"))[label]()
+    assert calls
+
+
+@pytest.mark.parametrize("path", sorted(repos.WRITE_ONLY_STEP_READS))
+def test_app_run_skips_steps_whose_read_needs_write(
+    path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """REQ-027: the creation cap and Code quality need write access to read, so
+    the app run skips them without a read (the org's cap too)."""
+    monkeypatch.setitem(github.RUN, "app", True)
+    with pytest.raises(github.Skip):
+        repos.check_step(mock.Mock(), "/repos/o/r", {}, "PATCH", path, {})
+    if path in orgs.WRITE_ONLY_STEP_READS:
+        step = next(s for s in orgs.org_plan("o") if s[2].endswith(path))
+        with pytest.raises(github.Skip):
+            orgs.org_check(mock.Mock(), "o", step)
