@@ -66,12 +66,12 @@ EFFORT_LABEL = "Copilot code review default effort"
 INHERIT_EFFORT = "inherit"
 OIDC_LABEL = "OIDC subject claim"
 
-# GitHub's API can only set the org's immutable OIDC subject with a custom
-# claim template: there's no "use the default" switch for orgs, and no way to
-# remove a template (REST description, 2026-12-05).
+# GitHub's API can't switch the org between its default claim and a custom
+# template: there's no "use the default" switch for orgs, no way to remove a
+# template, and the policy holds no claim keys to create one (REST
+# description, 2026-12-05).
 OIDC_BY_HAND = (
-    "the API can't set this without a custom claim template: change it by hand "
-    "(Settings → Actions → OIDC)"
+    "the API can't change this: change it by hand (Settings → Actions → OIDC)"
 )
 # GitHub's 404 message when the org has no custom claim template (its default).
 NO_OIDC_TEMPLATE = "No Actions OIDC custom sub claim template found"
@@ -261,10 +261,7 @@ def org_plan(org: str, me: str = "") -> list[Step]:
             OIDC_LABEL,
             "OIDC",
             f"{base}/actions/oidc/customization/sub",
-            {
-                "use_default": pol["oidc_default_subject"],
-                "use_immutable_subject": pol["oidc_immutable_subject"],
-            },
+            {"use_default": pol["oidc_default_subject"]},
         ),
         (
             CONFIGURATION_LABEL,
@@ -651,15 +648,16 @@ def oidc_problems(api: Api, path: str, want: dict[str, Any]) -> list[str]:
     """
     oidc_problems
 
-    Compares the org's OIDC subject claim with the policy. With no custom
-    template GitHub answers 404 with a message starting NO_OIDC_TEMPLATE
-    (then "for the organization ORG"): its default claim,
-    without immutable IDs. Any other 404 fails.
+    Compares the org's OIDC subject claim with the policy: GitHub's default
+    or a custom template. The default is a 404 with NO_OIDC_TEMPLATE, alone
+    or followed by "for the organization ORG" naming this org, or a 200
+    without include_claim_keys; any other 404 fails. Whether the claim uses
+    immutable IDs isn't in GitHub's answer, so it isn't read.
 
     Args:
         api (callable): The API function from make_api.
         path (str): /orgs/ORG/actions/oidc/customization/sub.
-        want (dict): use_default and use_immutable_subject.
+        want (dict): use_default.
 
     Returns:
         list[str]: What differs, with any custom template's claim keys.
@@ -667,16 +665,15 @@ def oidc_problems(api: Api, path: str, want: dict[str, Any]) -> list[str]:
     try:
         custom = api("GET", path)
     except ApiError as err:
-        if err.status != 404 or not err.message.startswith(NO_OIDC_TEMPLATE):
+        org = path.split("/")[2]
+        default = (NO_OIDC_TEMPLATE, f"{NO_OIDC_TEMPLATE} for the organization {org}")
+        if err.status != 404 or err.message not in default:
             raise
         custom = None
-    current = {
-        "use_default": custom is None,
-        "use_immutable_subject": bool((custom or {}).get("use_immutable_subject")),
-    }
-    found = diff(want, current)
-    if found and custom is not None:
-        found.append(f"include_claim_keys: {custom.get('include_claim_keys')}")
+    keys = custom.get("include_claim_keys") if isinstance(custom, dict) else None
+    found = diff(want, {"use_default": not keys})
+    if found and keys:
+        found.append(f"include_claim_keys: {keys}")
     return found
 
 

@@ -1221,9 +1221,29 @@ def test_attach_reads_the_status_back() -> None:
 
 
 def test_org_oidc_default_only_with_githubs_message() -> None:
-    """REQ-021: only GitHub's "no template" 404 means the default claim."""
+    """REQ-021: GitHub's "no template" 404, or a 200 without claim keys (with
+    or without a body), means the default claim; any other 404 fails. The
+    org's immutable-subject flag is never read or sent."""
     path = "/orgs/o/actions/oidc/customization/sub"
-    want = {"use_default": True, "use_immutable_subject": False}
+    want = {"use_default": True}
+    for answer in (None, {}, {"use_immutable_subject": True}):
+        assert orgs.oidc_problems(lambda *a, x=answer: x, path, want) == []
+    custom = {"include_claim_keys": ["repo"]}
+    assert orgs.oidc_problems(lambda *a: custom, path, want) == [
+        "use_default: want True, have False",
+        "include_claim_keys: ['repo']",
+    ]
+    assert orgs.oidc_problems(lambda *a: custom, path, {"use_default": False}) == []
+    step = next(s for s in orgs.org_plan("o") if s[0] == orgs.OIDC_LABEL)
+    assert step[3] == {"use_default": policy.POLICY["org"]["oidc_default_subject"]}
+    calls: list[Any] = []
+
+    def record(*a: Any) -> Any:
+        calls.append(a)
+        return custom
+
+    assert orgs.org_change(record, "o", step)[-1] == orgs.OIDC_BY_HAND
+    assert [c[0] for c in calls] == ["GET"]
 
     def refusing(message: str) -> github.Api:
         def api(method: str, p: str, body: Any = None) -> Any:
@@ -1232,8 +1252,11 @@ def test_org_oidc_default_only_with_githubs_message() -> None:
         return api
 
     assert orgs.oidc_problems(refusing(orgs.NO_OIDC_TEMPLATE), path, want) == []
-    with pytest.raises(ApiError):
-        orgs.oidc_problems(refusing("Not Found"), path, want)
+    named = f"{orgs.NO_OIDC_TEMPLATE} for the organization o"
+    assert orgs.oidc_problems(refusing(named), path, want) == []
+    for other in ("Not Found", f"{orgs.NO_OIDC_TEMPLATE} for the organization x"):
+        with pytest.raises(ApiError):
+            orgs.oidc_problems(refusing(other), path, want)
     with pytest.raises(ApiError):
         github.absent(lambda *a: (_ for _ in ()).throw(ApiError(500, "x")), "/x")
 
