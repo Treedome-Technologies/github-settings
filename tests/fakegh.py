@@ -892,6 +892,8 @@ PAYMENT = (
     "this service."
 )
 REVIEW_UNAVAILABLE = "Copilot code review {} are unavailable for this organization."
+PRIVATE = ("octo-user/priv", "octo-user/notes", "acme/orgpriv")  # not archived
+PRIVATE_RX = "(octo-user/(priv|notes)|acme/orgpriv)"
 # (path regex, status, GitHub's message, the line, the plan SETTINGS.md names):
 # what GitHub answers a Free account and org, as probed read-only.
 FREE_PLAN = [
@@ -979,7 +981,44 @@ FREE_PLAN = [
         "Copilot code review default effort",
         "Copilot Business",
     ),
+    *[
+        (
+            rf"^/repos/{PRIVATE_RX}/rulesets",
+            403,
+            "Upgrade to GitHub Pro or make this repository public to enable this "
+            "feature.",
+            label,
+            "Pro",
+        )
+        for label in (
+            "ruleset on default branch",
+            "ruleset on tags",
+            "rulesets: only the two managed ones",
+            "rulesets requesting Copilot code review",
+        )
+    ],
+    (
+        r"^/repos/octo-user/(priv|notes)/code-scanning/default-setup",
+        403,
+        "Code scanning is not enabled for this repository. Please enable code "
+        "scanning in the repository settings.",
+        "CodeQL default setup",
+        "Code scanning is not enabled",
+    ),
+    (
+        r"^/repos/acme/orgpriv/code-scanning/default-setup",
+        403,
+        "Advanced Security must be enabled for this repository to use code scanning.",
+        "",  # no line: an org repo's code scanning is its configuration's
+        "Advanced Security",
+    ),
 ]
+# The repos a FREE_PLAN regex refuses for, where it isn't every repo or the org.
+FREE_PLAN_ONLY = {
+    rf"^/repos/{PRIVATE_RX}/rulesets": PRIVATE,
+    r"^/repos/octo-user/(priv|notes)/code-scanning/default-setup": PRIVATE[:2],
+    r"^/repos/acme/orgpriv/code-scanning/default-setup": (),
+}
 FREE_ORG = {"login": ORG, "plan": {"name": "free"}}
 
 

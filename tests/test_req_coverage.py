@@ -11,10 +11,12 @@ import wanted
 from conftest import Harness
 from fakegh import (
     FREE_PLAN,
+    FREE_PLAN_ONLY,
     GOOD_USER,
     ME,
     ORG,
     PAYMENT,
+    PRIVATE,
     SPACE_NUMBER,
     FakeGitHub,
     all_names,
@@ -263,7 +265,9 @@ def names_limit(item: Any, plan: str, message: str) -> bool:
 
 
 def entities_of(rx: str) -> list[str]:
-    """The org, or every repo, a FREE_PLAN path regex refuses for."""
+    """The org, or the repos, a FREE_PLAN path regex refuses for."""
+    if rx in FREE_PLAN_ONLY:
+        return list(FREE_PLAN_ONLY[rx])
     if rx.startswith("^/repos/"):
         return sorted(n for n in all_names() if "/" in n)
     return [ORG]
@@ -299,11 +303,26 @@ def test_plan_refusal_is_a_skip_naming_the_limit(
 ) -> None:
     """REQ-005: each refusal GitHub gives a Free account or org, alone, prints a
     skip line naming the setting and the plan limit, and fails nothing."""
+    paid = failing(gs.run(argv, FakeGitHub()))
     r = gs.run(argv, free_plan(only=rx))
     for entity in entities_of(rx):
         item = r.one(entity, label)
         assert item[1] == "-", (entity, item)
         assert names_limit(item, plan, message), (entity, item)
+    assert failing(r) - paid == set()
+
+
+@pytest.mark.parametrize("argv", [["--apply"], ["--apply", "acme/orgpriv"]])
+def test_private_repo_rulesets_on_free_get_no_write(
+    gs: Harness, argv: list[str]
+) -> None:
+    """REQ-005: when GitHub refuses a private repo's rulesets on Free, --apply
+    sends that repo no ruleset write."""
+    fake = free_plan()
+    gs.run(argv, fake)
+    for name in PRIVATE:
+        sent = [c for c in fake.writes() if c[1].startswith(f"/repos/{name}/rulesets")]
+        assert sent == [], name
 
 
 @pytest.mark.parametrize(

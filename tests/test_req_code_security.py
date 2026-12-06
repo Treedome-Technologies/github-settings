@@ -298,6 +298,21 @@ def test_free_org_private_repo_not_attached_is_a_plan_skip(gs: Harness) -> None:
     assert r.rc == 1
 
 
+@pytest.mark.parametrize("argv", [[], ["--apply"]])
+def test_free_org_private_repo_failed_attachment_is_a_plan_skip(
+    gs: Harness, argv: list[str]
+) -> None:
+    """REQ-019, REQ-005: on a Free org, a private repo whose attachment reads back
+    "failed" is a plan skip, not a failure; a public repo's still fails."""
+    fake = free_plan(failed_attach=("acme/orgpriv", "acme/orgpub"))
+    r = gs.run(argv, fake)
+    item = r.one("acme/orgpriv", LABEL)
+    assert item[1] == "-", item
+    blob = " ".join([item[2], *item[3]]).lower()
+    assert "free" in blob or "not purchased" in blob, item
+    assert r.one("acme/orgpub", LABEL)[1] == "✘"
+
+
 def test_paid_org_private_repo_not_attached_fails(gs: Harness) -> None:
     """REQ-019: off the Free plan, a private repo's missing attachment fails."""
     team = {"login": ORG, "plan": {"name": "team"}}
