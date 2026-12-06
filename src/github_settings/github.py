@@ -906,6 +906,24 @@ def diff(want: Any, have: Any, path: str = "") -> list[str]:
     return [] if same else [f"{path}: want {want!r}, have {have!r}"]
 
 
+def changed_fields(want: dict[str, Any], have: Any) -> dict[str, Any]:
+    """
+    changed_fields
+
+    Keeps the top-level fields of a PATCH body that differ from the current
+    state, so a partial update never re-sends a field GitHub might refuse
+    even unchanged.
+
+    Args:
+        want (dict): The wanted fields.
+        have: The current state, as GitHub answers it.
+
+    Returns:
+        dict: The fields to send; empty when nothing differs.
+    """
+    return {k: v for k, v in want.items() if diff({k: v}, have)}
+
+
 def paged(api: Api, path: str, key: str = "") -> list[Any]:
     """
     paged

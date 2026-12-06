@@ -576,29 +576,28 @@ def test_budgets_checked_by_product() -> None:
 
 
 def test_budgets_updated_in_place_or_created() -> None:
-    """REQ-017, REQ-021: existing budgets are updated, missing ones created."""
+    """REQ-017, REQ-021: existing budgets are updated with only the fields that
+    differ (one already right isn't written), missing ones created."""
     calls: list[tuple[str, str, Any]] = []
     existing = [budget("actions", amount=5), budget("packages")]
     assert orgs.apply_budgets(budget_api(existing, calls), BUDGETS) == []
     writes = [c for c in calls if c[0] != "GET"]
-    assert writes[:2] == [
-        ("PATCH", f"{BUDGETS}/id%2Factions", wanted.BUDGET()),
-        ("PATCH", f"{BUDGETS}/id%2Fpackages", wanted.BUDGET()),
-    ]
-    assert [(m, p, b["budget_product_sku"]) for m, p, b in writes[2:]] == [
+    assert writes[0] == ("PATCH", f"{BUDGETS}/id%2Factions", {"budget_amount": 0})
+    writes = writes[1:]
+    assert [(m, p, b["budget_product_sku"]) for m, p, b in writes] == [
         ("POST", BUDGETS, "codespaces"),
         ("POST", BUDGETS, "git_lfs"),
         ("POST", BUDGETS, "models"),
         ("POST", BUDGETS, "spark"),
         ("POST", BUDGETS, "sandbox"),
     ]
-    assert writes[2][2] == dict(
+    assert writes[0][2] == dict(
         wanted.BUDGET_NEW(), **wanted.BUDGET(), budget_product_sku="codespaces"
     )
     calls.clear()
     failed = orgs.apply_budgets(budget_api(existing, calls, "codespaces"), BUDGETS)
     assert failed == ["codespaces: HTTP 422: no"]
-    assert len([c for c in calls if c[0] != "GET"]) == 7
+    assert len([c for c in calls if c[0] != "GET"]) == 6
 
 
 def test_org_managed_lines_for_budgets_link_and_membership() -> None:
@@ -1559,3 +1558,33 @@ def test_dependabot_default_level_unset_says_so() -> None:
         ".../default-level)"
     ]
     assert orgs.dependabot_problems(lambda *a: {"default_level": None}, path, {}) == []
+
+
+def test_patches_send_only_what_differs() -> None:
+    """REQ-014: a PATCH sends only the differing fields (GitHub refused an
+    unchanged severity filter) and nothing when all match; PUTs send all."""
+    have = {"severity_filter": "no_filter", "custom_instructions_enabled": False}
+    want = {"severity_filter": "no_filter", "custom_instructions_enabled": True}
+    calls: list[tuple[Any, ...]] = []
+
+    def api(*a: Any) -> Any:
+        calls.append(a)
+        return have if a[0] == "GET" else None
+
+    path = "/copilot/code-review/settings"
+    repos.apply_step(api, "/repos/o/r", {}, "PATCH", path, want)
+    repos.apply_step(api, "/repos/o/r", {}, "PATCH", path, have)
+    org_step = ("x", "PATCH", "/orgs/o/x", want)
+    orgs.org_change(api, "o", org_step)
+    orgs.org_change(api, "o", ("x", "PATCH", "/orgs/o/x", have))
+    repos.apply_step(api, "/repos/o/r", {}, "PUT", "/y", want)
+    writes = [c for c in calls if c[0] != "GET"]
+    assert writes == [
+        ("PATCH", f"/repos/o/r{path}", {"custom_instructions_enabled": True}),
+        ("PATCH", "/orgs/o/x", {"custom_instructions_enabled": True}),
+        ("PUT", "/repos/o/r/y", want),
+    ]
+    info = {"visibility": "public", "has_wiki": False}
+    calls.clear()
+    repos.apply_step(api, "/repos/o/r", info, "PATCH", "", {"has_wiki": False})
+    assert calls == []

@@ -27,6 +27,7 @@ from github_settings.github import (
     Skip,
     Step,
     absent,
+    changed_fields,
     diff,
     fields,
     graphql,
@@ -1003,9 +1004,17 @@ def apply_step(
             status = (api("GET", base + path) or {}).get("status")
             if status == "failed":
                 raise ApiError(0, "GitHub's attachment status is 'failed'")
-    elif path == "":
-        api(method, base, without_absent(body, info))
+    elif method == "PATCH":
+        # A partial update: only the fields that differ (GitHub can refuse an
+        # unchanged one, such as a severity filter it no longer offers).
+        if path == "":
+            send = changed_fields(without_absent(body, info), info)
+        else:
+            send = changed_fields(body, api("GET", base + path))
+        if send:
+            api(method, base + path, send)
     else:
+        # PUTs replace the whole setting, so they send all of it.
         api(method, base + path, body)
 
 

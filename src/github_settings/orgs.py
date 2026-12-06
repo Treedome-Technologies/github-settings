@@ -25,6 +25,7 @@ from github_settings.github import (
     Skip,
     Step,
     absent,
+    changed_fields,
     connection,
     diff,
     fields,
@@ -454,7 +455,8 @@ def apply_budgets(api: Api, path: str) -> list[str]:
         mine = product_budgets(budgets, product)
         try:
             for b in mine:
-                api("PATCH", f"{path}/{quote(str(b['id']), safe='')}", pol["budget"])
+                if send := changed_fields(pol["budget"], b):
+                    api("PATCH", f"{path}/{quote(str(b['id']), safe='')}", send)
             if not mine:
                 body = {
                     **BUDGET_NEW,
@@ -577,8 +579,8 @@ def apply_configuration(api: Api, org: str) -> list[str]:
     config = find_configuration(api, org, body["name"])
     if config is None:
         config = api("POST", path, body)
-    elif diff(body, config):
-        config = api("PATCH", f"{path}/{config['id']}", body) or config
+    elif send := changed_fields(body, config):
+        config = api("PATCH", f"{path}/{config['id']}", send) or config
     if not isinstance(config, dict) or "id" not in config:
         raise ApiError(0, "GitHub's answer has no configuration id")
     want = policy.POLICY["org"]["code_security_configuration"]["default_for_new_repos"]
@@ -769,7 +771,13 @@ def org_change(api: Api, org: str, step: Step) -> list[str]:
     elif method == "PUTS":
         for sub, want in body.items():
             api("PUT", sub, want)
+    elif method == "PATCH" and label != EFFORT_LABEL:
+        # A partial update: only the fields that differ. (The effort is one
+        # field, read back in another shape, so it's sent as is.)
+        if send := changed_fields(body, api("GET", path)):
+            api(method, path, send)
     else:
+        # PUTs replace the whole setting, so they send all of it.
         api(method, path, body)
     return []
 
