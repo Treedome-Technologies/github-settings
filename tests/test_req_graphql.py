@@ -361,15 +361,20 @@ def test_managed_settings_fail_off_policy(
 
 
 def test_existing_budget_updated_in_place(gs: Harness) -> None:
-    """REQ-010 (README: budgets matched by product): an existing budget is PATCHed."""
-    fake = managed_world(budgets=[budget("actions", budget_amount=5)])
+    """REQ-010, REQ-014 (README: budgets matched by product): an existing budget
+    is PATCHed in place with the fields that differ at the policy's values."""
+    current = budget("actions", budget_amount=5)
+    differs = {k: v for k, v in wanted.BUDGET().items() if current.get(k) != v}
+    assert differs
+    fake = managed_world(budgets=[current])
     gs.run(["--apply"], fake)
     sent = [(m, p, b) for m, p, b in fake.writes() if p.startswith(BUDGETS)]
-    assert ("PATCH", f"{BUDGETS}/b-actions") in [(m, p) for m, p, _ in sent]
+    patches = [b for m, p, b in sent if (m, p) == ("PATCH", f"{BUDGETS}/b-actions")]
+    assert len(patches) == 1
+    assert [b for m, p, b in sent if m == "PATCH"] == patches
     posted = sorted(b["budget_product_sku"] for m, p, b in sent if m == "POST")
     assert posted == sorted(p for p in wanted.BUDGET_PRODUCTS() if p != "actions")
-    patch = next(b for m, p, b in sent if m == "PATCH")
-    assert {k: patch[k] for k in wanted.BUDGET()} == wanted.BUDGET()
+    assert {k: patches[0].get(k) for k in differs} == differs
 
 
 def test_graphql_error_fails_only_its_line(gs: Harness) -> None:

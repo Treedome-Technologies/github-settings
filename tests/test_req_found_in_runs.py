@@ -17,10 +17,13 @@ WITHOUT_SECRET_KEYS = {"dependabot_security_updates": {"status": "enabled"}}
 
 
 def world(security: dict[str, Any]) -> FakeGitHub:
-    """Personal repos at the policy's settings, with this security_and_analysis."""
+    """Personal repos at the policy's values for every field of the repo's own
+    answer, with this security_and_analysis."""
     fake = populated()
     for r in fake.repos[ME]:
-        r.update(wanted.REPO_SETTINGS(not r["private"]))
+        want = wanted.repo(not r["private"], False, r["full_name"])
+        r.update(want["settings"], **want["pull_requests"])
+        r["is_template"] = want["is_template"]
         r["security_and_analysis"] = dict(security)
     return fake
 
@@ -187,3 +190,59 @@ def test_org_oidc_default_claim_passes_on_either_answer(
     assert item[1] == "✔", item
     assert "immutable" not in blob(item), item
     assert [c for c in fake.writes() if c[1] == ORG_SUB] == []
+
+
+# --apply sends only what differs ---------------------------------------------
+
+
+def sent_keys(fake: FakeGitHub, path: str) -> set[str]:
+    """Every field written to path, over all its writes."""
+    return {
+        k
+        for m, p, b in fake.writes()
+        if p == path and m in ("PATCH", "PUT") and isinstance(b, dict)
+        for k in b
+    }
+
+
+def test_apply_sends_only_the_differing_copilot_review_setting(gs: Harness) -> None:
+    """REQ-014: --apply changes a repo's Copilot code review settings by sending
+    only the field that differs; GitHub may refuse one that already matches."""
+    path = "/repos/octo-user/pub/copilot/code-review/settings"
+    rp = wanted.POLICY()["repo"]
+    current = {
+        "review_effort": {"configured": None, "effective": "medium"},
+        "available_review_efforts": ["low", "medium", "high", "max"],
+        **rp["copilot_review_preferences"],
+        **rp["copilot_review_access"],
+    }
+    flip = not current["custom_instructions_enabled"]
+    current["custom_instructions_enabled"] = flip
+    fake = FakeGitHub(routes={f"^{path}$": current})
+    gs.run(["--apply"], fake)
+    assert sent_keys(fake, path) == {"custom_instructions_enabled"}
+
+
+def test_apply_sends_only_the_differing_creation_cap_field(gs: Harness) -> None:
+    """REQ-014: --apply changes a public repo's pull request creation cap by
+    sending the field that differs (and "enabled", which GitHub requires)."""
+    path = "/repos/octo-user/pub/interaction-limits/pulls/creation-cap"
+    current = dict(wanted.POLICY()["repo"]["pr_creation_cap"])
+    current["max_open_pull_requests"] += 1
+    fake = FakeGitHub(routes={f"^{path}$": current})
+    gs.run(["--apply"], fake)
+    keys = sent_keys(fake, path)
+    assert "max_open_pull_requests" in keys
+    assert keys <= {"max_open_pull_requests", "enabled"}
+
+
+def test_apply_sends_only_the_differing_repo_setting(gs: Harness) -> None:
+    """REQ-014: --apply changes a repo's merge, branch and feature settings by
+    sending only the field that differs."""
+    fake = world(wanted.POLICY()["repo"]["security_and_analysis"])
+    assert gs.run([], fake).one("octo-user/pub", MERGE)[1] == "✔"
+    pub = next(r for r in fake.repos[ME] if r["full_name"] == "octo-user/pub")
+    key = "allow_merge_commit"
+    pub[key] = not pub[key]
+    gs.run(["--apply"], fake)
+    assert sent_keys(fake, "/repos/octo-user/pub") == {key}
