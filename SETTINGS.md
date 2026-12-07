@@ -83,7 +83,7 @@ Applies to: every repo of that kind, forks and archived repos included (archived
 | Org | Actions logs and artifacts retention | managed | org | The org-wide default retention, in days (`org.retention_days`). | Free |
 | Org | Actions cache retention and storage limits | preference | org | The org-wide defaults for how long the Actions cache keeps entries and how much it may hold (`org.actions_cache`). | a payment method |
 | Org | fork PR workflow approval | managed | org | Which outside contributors' pull request workflows wait for approval (`org.fork_pr_approval`). | Free |
-| Org | fork PR workflows in private repos | managed | org | Whether forks of the org's private repos run workflows, with a write token or secrets, and whether they wait for approval (`org.fork_pr_private`). | Free |
+| Org | fork PR workflows in private repos | managed | org | Whether forks of the org's private repos run workflows, with a write token or secrets, and whether they wait for approval (`org.fork_pr_private`). The other three exist only while fork workflows run: when `run_workflows_from_fork_pull_requests` is false, GitHub hides them and reads them back as false, so leave them false or unset. | Free |
 | Org | Actions token permissions | managed | org | The org-wide default workflow token permissions (`org.workflow_permissions`). | Free |
 | Org | self-hosted runners | managed | org | Which repos may use self-hosted runners (`org.self_hosted_runners`). | Free |
 | Org | self-hosted runners and runner groups: only allowed_runners and allowed_runner_groups | reported | org | Runners on your own machines, and the groups that decide which repos reach them. | Free |
