@@ -79,6 +79,15 @@ OIDC_BY_HAND = (
 DEPENDABOT_DEFAULT_SKIP = (
     "needs GitHub Enterprise Cloud (GitHub's answer has no default_level)"
 )
+# Org settings GitHub answers on any plan though their pages exist only on
+# some (REQ-005): dependency insights on Free and Team, and the Copilot
+# policies while seat management is "unconfigured" (probe, 2026-12-07).
+INSIGHTS_KEY = "members_can_view_dependency_insights"
+INSIGHTS_PLANS = ("free", "team")
+INSIGHTS_SKIP = "needs GitHub Enterprise Cloud (the org's plan is Free or Team)"
+COPILOT_POLICIES_SKIP = (
+    'needs Copilot Business (GitHub\'s answer has seat management "unconfigured")'
+)
 # GitHub's 404 message when the org has no custom claim template (its default).
 NO_OIDC_TEMPLATE = "No Actions OIDC custom sub claim template found"
 
@@ -157,6 +166,52 @@ def manual_labels() -> list[tuple[str, str, Any]]:
         )
         for key, want in policy.POLICY["org"]["manual_settings"].items()
     ]
+
+
+def manual_problems(key: str, want: Any, org: dict[str, Any]) -> list[str]:
+    """
+    manual_problems
+
+    Compares one browser-only org setting with the policy. Dependency
+    insights skip on the plans whose pages don't offer them (REQ-005).
+
+    Args:
+        key (str): The setting's key in GET /orgs/ORG.
+        want: Its wanted value.
+        org (dict): The GET /orgs/ORG answer.
+
+    Returns:
+        list[str]: What differs.
+
+    Raises:
+        Skip: For dependency insights on GitHub Free or Team.
+    """
+    if key == INSIGHTS_KEY and (org.get("plan") or {}).get("name") in INSIGHTS_PLANS:
+        raise Skip(INSIGHTS_SKIP)
+    return diff({key: want}, org)
+
+
+def copilot_policy_problems(billing: Any, want: dict[str, Any]) -> list[str]:
+    """
+    copilot_policy_problems
+
+    Compares the org's Copilot policies with the policy; while seat
+    management is "unconfigured" the org has no Copilot Business, and the
+    Policies page isn't shown (REQ-005).
+
+    Args:
+        billing (dict): The GET /orgs/ORG/copilot/billing answer.
+        want (dict): The policy's copilot_policies.
+
+    Returns:
+        list[str]: What differs.
+
+    Raises:
+        Skip: While seat management is "unconfigured".
+    """
+    if (billing or {}).get("seat_management_setting") == "unconfigured":
+        raise Skip(COPILOT_POLICIES_SKIP)
+    return diff(want, billing)
 
 
 def org_plan(org: str, me: str = "") -> list[Step]:
@@ -978,7 +1033,7 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
     # Authentication security, Advanced Security, Secrets and variables,
     # GitHub Apps, Verified domains).
     manual = [
-        (key, (label, lambda key=key, want=want: diff({key: want}, current())))
+        (key, (label, lambda key=key, want=want: manual_problems(key, want, current())))
         for label, key, want in manual_labels()
     ]
     privileges = [entry for key, entry in manual if key not in ORG_MANUAL_PAGES]
@@ -1123,8 +1178,8 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
         ),
         (
             "Copilot policies (change by hand: Settings → Copilot → Policies)",
-            lambda: diff(
-                pol["copilot_policies"], api("GET", f"{base}/copilot/billing")
+            lambda: copilot_policy_problems(
+                api("GET", f"{base}/copilot/billing"), pol["copilot_policies"]
             ),
         ),
         (
