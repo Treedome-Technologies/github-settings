@@ -395,13 +395,16 @@ cross_repo_context_enabled = false
 severity_filter = "no_filter"
 custom_instructions_enabled = true
 
-# Checked only: change on Settings → Copilot → Cloud agent.
+# Checked only: change on Settings → Copilot → Cloud agent, in each repo.
+# Automations stay at GitHub's default (on): the flag only lets people create
+# automations, the org's coding agent is "none" (copilot_cloud_agent_repos),
+# and only users with write access can trigger them.
 [repo.copilot_cloud_agent]
 require_actions_workflow_approval = true
 is_firewall_enabled = true
 is_firewall_recommended_allowlist_enabled = true
 custom_allowlist = []
-is_automations_enabled = false
+is_automations_enabled = true
 require_write_access_for_automation_triggers = true
 allow_mcp_configuration = false
 enabled_tools = { codeql = true, copilot_code_review = true, secret_scanning = true, dependency_vulnerability_checks = true }
