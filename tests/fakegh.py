@@ -1073,6 +1073,17 @@ FREE_DEPENDABOT: dict[str, Route] = {
         404, "Not Found"
     ),
 }
+# A Free org's Copilot billing answer, as probed 2026-12-07: plan_type reads
+# "business" though there's no subscription; seat management is "unconfigured".
+FREE_COPILOT_BILLING = {
+    "seat_breakdown": SEATS,
+    "seat_management_setting": "unconfigured",
+    "plan_type": "business",
+    "public_code_suggestions": "allow",
+    "ide_chat": "enabled",
+    "cli": "unconfigured",
+    "platform_chat": "enabled",
+}
 
 
 def free_plan(only: str | None = None, **kw: Any) -> FakeGitHub:
@@ -1086,6 +1097,7 @@ def free_plan(only: str | None = None, **kw: Any) -> FakeGitHub:
     routes[r"^/orgs/acme$"] = FREE_ORG
     if only is None:  # Dependabot's default level: unset, and GitHub's 404 on it
         routes.update(FREE_DEPENDABOT)
+        routes[r"^/orgs/acme/copilot/billing(\?|$)"] = FREE_COPILOT_BILLING
     routes.update(kw.pop("routes", {}))
     return FakeGitHub(routes=routes, **kw)
 

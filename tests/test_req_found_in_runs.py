@@ -10,6 +10,7 @@ from conftest import Harness
 from fakegh import (
     AGENTS_ORG,
     AGENTS_ORG_REPO,
+    FREE_COPILOT_BILLING,
     ME,
     ORG,
     FakeGitHub,
@@ -175,6 +176,96 @@ def test_dependabot_default_level_on_free_is_a_plan_skip(
     item = r.one(ORG, DEPENDABOT)
     assert item[1] == "-", item
     assert "enterprise cloud" in blob(item), item
+
+
+# Plans seen in GitHub's answer (REQ-005's second sentence) --------------------
+
+INSIGHTS = "members_can_view_dependency_insights"
+
+
+def org_answer(plan: str, **changes: Any) -> dict[str, Any]:
+    """GET /orgs/acme on a plan, with the manual settings at the policy's values
+    but changes."""
+    manual = dict(wanted.POLICY()["org"]["manual_settings"])
+    return {"login": ORG, **manual, **changes, "plan": {"name": plan}}
+
+
+@pytest.mark.parametrize("plan", ["free", "team"])
+def test_dependency_insights_skipped_on_free_and_team(gs: Harness, plan: str) -> None:
+    """REQ-005: on GitHub Free or Team the dependency insights line is a skip
+    naming Enterprise Cloud, whatever the answer; the other manual settings are
+    still checked."""
+    want = wanted.POLICY()["org"]["manual_settings"]
+    off = org_answer(plan, **{INSIGHTS: not want[INSIGHTS]})
+    r = gs.run([], FakeGitHub(routes={r"^/orgs/acme$": off}))
+    item = r.one(ORG, INSIGHTS)
+    assert item[1] == "-", item
+    assert "enterprise cloud" in blob(item), item
+    for key in want:
+        if key != INSIGHTS:
+            assert r.one(ORG, key)[1] == "✔", key
+    other = next(k for k in want if k != INSIGHTS)
+    bad = org_answer(plan, **{other: not want[other]})
+    r = gs.run([], FakeGitHub(routes={r"^/orgs/acme$": bad}))
+    assert r.one(ORG, other)[1] == "✘"
+
+
+@pytest.mark.parametrize(("flip", "mark"), [(False, "✔"), (True, "✘")])
+def test_dependency_insights_checked_on_other_plans(
+    gs: Harness, flip: bool, mark: str
+) -> None:
+    """REQ-005: on any other plan the dependency insights setting is checked."""
+    want = wanted.POLICY()["org"]["manual_settings"][INSIGHTS]
+    answer = org_answer("enterprise", **{INSIGHTS: want != flip})
+    r = gs.run([], FakeGitHub(routes={r"^/orgs/acme$": answer}))
+    assert r.one(ORG, INSIGHTS)[1] == mark
+
+
+BILLING = r"^/orgs/acme/copilot/billing(\?|$)"
+COPILOT_POLICIES = "Copilot policies"
+
+
+def test_copilot_policies_skipped_while_seats_unconfigured(gs: Harness) -> None:
+    """REQ-005: Copilot billing answering seat management "unconfigured" (a Free
+    org, though plan_type reads "business") makes the Copilot policies line a
+    skip naming Copilot Business."""
+    r = gs.run([], FakeGitHub(routes={BILLING: FREE_COPILOT_BILLING}))
+    item = r.one(ORG, COPILOT_POLICIES)
+    assert item[1] == "-", item
+    assert "copilot business" in blob(item), item
+
+
+@pytest.mark.parametrize("seats", ["assign_all", "assign_selected", "disabled"])
+def test_copilot_policies_checked_while_seats_configured(
+    gs: Harness, seats: str
+) -> None:
+    """REQ-005: any other seat management value means the Copilot policies are
+    checked: the Free answer's other values fail, the policy's pass."""
+    off = {**FREE_COPILOT_BILLING, "seat_management_setting": seats}
+    r = gs.run([], FakeGitHub(routes={BILLING: off}))
+    assert r.one(ORG, COPILOT_POLICIES)[1] == "✘"
+    at = {**FREE_COPILOT_BILLING, **wanted.POLICY()["org"]["copilot_policies"]}
+    at["seat_management_setting"] = seats
+    want = wanted.POLICY()["org"]["copilot_policies"]["seat_management_setting"]
+    mark = "✔" if seats == want else "✘"
+    r = gs.run([], FakeGitHub(routes={BILLING: at}))
+    assert r.one(ORG, COPILOT_POLICIES)[1] == mark
+
+
+@pytest.mark.parametrize("argv", [[], ["--apply"]])
+def test_free_org_plan_lines_skip_and_are_never_written(
+    gs: Harness, argv: list[str]
+) -> None:
+    """REQ-005, REQ-002: a Free-plan run with the example policy skips both lines,
+    doesn't fail them, and writes neither."""
+    fake = free_plan()
+    r = gs.run(argv, fake)
+    assert r.one(ORG, INSIGHTS)[1] == "-"
+    assert r.one(ORG, COPILOT_POLICIES)[1] == "-"
+    for _, path, body in fake.writes():
+        assert not path.startswith("/orgs/acme/copilot/billing"), path
+        if path == "/orgs/acme" and isinstance(body, dict):
+            assert INSIGHTS not in body, body
 
 
 # Agents secrets and variables while the Copilot coding agent is off ---------
