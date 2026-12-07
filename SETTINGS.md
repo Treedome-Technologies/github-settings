@@ -94,7 +94,7 @@ Applies to: every repo of that kind, forks and archived repos included (archived
 | Org | custom secret patterns: only allowed_secret_patterns | reported | org | Secret scanning patterns of the org's own, and overrides of how GitHub's and the org's patterns behave, by name. | Secret Protection |
 | Org | Dependabot repository access | managed | org | Which of the org's repos Dependabot may read to update dependencies: the default level (`org.dependabot_repository_access`) and only the private repos in `org.allowed_dependabot_repos`. | Free; the default level needs Enterprise Cloud (internal repos) |
 | Org | Copilot cloud agent repository access | managed | org | Which repos Copilot's coding agent may work in (`org.copilot_cloud_agent_repos`). | Free |
-| Org | Copilot policies (change by hand: Settings → Copilot → Policies) | reported | org | Copilot suggestions matching public code, chat in the IDE and on github.com, the CLI and who manages seats (`org.copilot_policies`). | Free |
+| Org | Copilot policies (change by hand: Settings → Copilot → Policies) | reported | org | Copilot suggestions matching public code, chat in the IDE and on github.com, the CLI and who manages seats (`org.copilot_policies`). | Copilot Business; skipped while seat management is "unconfigured", where the Policies page isn't shown |
 | Org | Copilot code review policy | managed | org | Whether members may use Copilot code review, and the runner it uses: GitHub-hosted or labeled, and whether repos may change it (`org.copilot_code_review`). | Copilot Business |
 | Org | Copilot code review default effort | preference | org | How thoroughly Copilot reviews by default (`org.copilot_review.effort`; "" for GitHub's default). | Copilot Business |
 | Org | Copilot content exclusion: only allowed_content_exclusions | reported | org | Files Copilot is told to ignore. | Copilot Business |
@@ -109,7 +109,7 @@ Applies to: every repo of that kind, forks and archived repos included (archived
 | Org | members_can_change_repo_visibility (by hand: Settings → Member privileges) | reported | org | Whether members can make a repo public or private (`org.manual_settings`). | Free |
 | Org | members_can_create_teams (by hand: Settings → Member privileges) | reported | org | Whether members can create teams (`org.manual_settings`). | Free |
 | Org | members_can_delete_issues (by hand: Settings → Member privileges) | reported | org | Whether members can delete issues (`org.manual_settings`). | Free |
-| Org | members_can_view_dependency_insights (by hand: Settings → Member privileges) | reported | org | Whether members can see the org's dependency insights (`org.manual_settings`). | Free |
+| Org | members_can_view_dependency_insights (by hand: Settings → Member privileges) | reported | org | Whether members can see the org's dependency insights (`org.manual_settings`). | Enterprise Cloud; skipped on Free and Team, where the option isn't shown |
 | Org | blocked users: only allowed_blocked_users | reported | org | Users the org blocked, a response to abuse. | Free |
 | Org | temporary interaction limits: only allowed_interaction_limits | reported | org | An org-wide temporary interaction limit. | Free |
 | Org | pull request creation cap | managed | org | The most open pull requests someone without write access may have at once in the org's public repos (`org.pr_creation_cap`). | Free |
