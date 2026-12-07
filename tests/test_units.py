@@ -806,7 +806,14 @@ def test_dependabot_access_drops_repos_not_allowed() -> None:
         policy.POLICY["org"], {"allowed_dependabot_repos": ["o/keep"]}
     ):
         assert orgs.apply_dependabot(api, path, {"default_level": "none"}) == []
-    assert calls[-1] == ("PATCH", path, {"repository_ids_to_remove": [2]})
+    # The repos are trimmed first; the default level, which a plan below
+    # Enterprise Cloud refuses, comes last.
+    assert [c for c in calls if c[0] != "GET"] == [
+        ("PATCH", path, {"repository_ids_to_remove": [2]}),
+        ("PUT", f"{path}/default-level", {"default_level": "none"}),
+    ]
+    refusal = ApiError(404, "Not Found", f"{path}/default-level")
+    assert github.plan_limit(refusal).startswith("needs GitHub Enterprise Cloud")
 
 
 def test_ip_allow_list_entries_checked_only_when_on() -> None:
@@ -1546,18 +1553,66 @@ def test_allowed_sources_while_actions_not_selected() -> None:
     assert repos.check_step(lambda *a: want, "/repos/o/r", {}, "PUT", path, want) == []
 
 
-def test_dependabot_default_level_unset_says_so() -> None:
-    """REQ-014: a null default_level fails saying it's unset and how --apply
-    sets it."""
+def test_dependabot_default_level_unset_is_a_plan_skip() -> None:
+    """REQ-005: a null default_level (no Enterprise Cloud) is a plan skip; repos
+    that aren't allowed still fail; a set level is compared."""
     path = "/orgs/o/dependabot/repository-access"
-    found = orgs.dependabot_problems(
-        lambda *a: {"default_level": None}, path, {"default_level": "public"}
+    want = {"default_level": "public"}
+    with pytest.raises(github.Skip, match="Enterprise Cloud"):
+        orgs.dependabot_problems(lambda *a: {"default_level": None}, path, want)
+    extra = {"default_level": None, "accessible_repositories": [{"full_name": "o/x"}]}
+    assert orgs.dependabot_problems(lambda *a: extra, path, want) == (
+        github.unexpected(["o/x"], [])
     )
-    assert found == [
-        "default_level: want 'public', have none set (--apply sets it with PUT "
-        ".../default-level)"
-    ]
-    assert orgs.dependabot_problems(lambda *a: {"default_level": None}, path, {}) == []
+    assert orgs.dependabot_problems(
+        lambda *a: {"default_level": "internal"}, path, want
+    ) == ["default_level: want 'public', have 'internal'"]
+
+
+def test_agents_lists_left_unread_while_the_cloud_agent_is_off() -> None:
+    """REQ-021: an org whose cloud agent is off answers 404 for every Agents
+    list, so they aren't read (the permission read once per org); with it on,
+    or unreadable, they're read and a 404 fails."""
+    calls: list[str] = []
+
+    def world(setting: Any) -> github.Api:
+        def api(method: str, path: str, body: Any = None) -> Any:
+            calls.append(path)
+            if path.endswith("/coding-agent/permissions"):
+                if setting is None:
+                    raise ApiError(500, "boom")
+                return {"enabled_repositories": setting}
+            if "/agents/" in path:
+                raise ApiError(404, "Not Found")
+            if path == "/repos/o/r":
+                return {"owner": {"login": "o", "type": "Organization"}}
+            return [] if "page=" in path else {}
+
+        return api
+
+    labels = (
+        "secrets (Actions, Dependabot, Codespaces, Agents): only allowed_secrets",
+        "variables (Actions, Agents): only allowed_variables",
+        "secrets and variables reaching selected repos: only allowed_secret_repos",
+    )
+    repo_labels = (
+        "repo secrets (Actions, Dependabot, Codespaces, Agents, environments): "
+        "only allowed_secrets",
+        "repo variables (Actions, Agents, environments): only allowed_variables",
+    )
+    off = world("none")
+    org_checks = dict(orgs.org_audits(off, "o"))
+    repo_checks = dict(repos.repo_audits(off, "o/r", off("GET", "/repos/o/r")))
+    for label in labels:
+        assert org_checks[label]() == []
+    for label in repo_labels:
+        assert repo_checks[label]() == []
+    assert not any("/agents/" in p for p in calls)
+    assert sum(p.endswith("/coding-agent/permissions") for p in calls) == 1
+    for setting in ("all", None):
+        on = world(setting)
+        with pytest.raises(ApiError):
+            dict(orgs.org_audits(on, "o"))[labels[0]]()
 
 
 def test_patches_send_only_what_differs() -> None:

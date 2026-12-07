@@ -203,6 +203,12 @@ PLAN_LIMITS: dict[str, tuple[tuple[int, str, str], ...]] = {
         ),
     ),
     "/orgs/{org}/copilot/content_exclusion": ((404, NOT_FOUND, "Copilot Business"),),
+    # Dependabot's default level picks public or internal; internal repos exist
+    # only on Enterprise Cloud, and a Free org's PUT answers a bare 404 (owner's
+    # --apply, 2026-12-06).
+    "/orgs/{org}/dependabot/repository-access/default-level": (
+        (404, NOT_FOUND, "GitHub Enterprise Cloud"),
+    ),
     # Private repos on GitHub Free (probed 2026-12-06).
     "/repos/{owner}/{repo}/rulesets": (
         (
@@ -984,6 +990,37 @@ def listed(api: Api, path: str, key: str, field: str = "name") -> list[str]:
     """
     found = api("GET", f"{path}?per_page=100") or {}
     return [str(i[field]) for i in found.get(key, [])]
+
+
+# Whether each org's Copilot cloud agent is off, per API function (one run's),
+# so the permission is read once per org.
+AGENTS_OFF: dict[tuple[Api, str], bool] = {}
+
+
+def agents_off(api: Api, org: str) -> bool:
+    """
+    agents_off
+
+    Tells whether the org lets Copilot's cloud agent work in no repo. Then
+    GitHub answers 404 for every Agents secret and variable list of the org
+    and its repos, and none can exist there, so they aren't read. A failed
+    read counts as on, so the lists are read and fail on their own.
+
+    Args:
+        api (callable): The API function from make_api.
+        org (str): Organization login.
+
+    Returns:
+        bool: True when enabled_repositories is "none".
+    """
+    if (api, org) not in AGENTS_OFF:
+        try:
+            found = api("GET", f"/orgs/{org}/copilot/coding-agent/permissions") or {}
+            off = found.get("enabled_repositories") == "none"
+        except ApiError:
+            off = False
+        AGENTS_OFF[(api, org)] = off
+    return AGENTS_OFF[(api, org)]
 
 
 def secret_names(api: Api, path: str) -> list[str]:

@@ -27,6 +27,7 @@ from github_settings.github import (
     Skip,
     Step,
     absent,
+    agents_off,
     changed_fields,
     diff,
     fields,
@@ -1210,7 +1211,7 @@ def environment_path(base: str, env: str) -> str:
     return f"{base}/environments/{quote(env, safe='')}"
 
 
-def repo_variables(api: Api, base: str) -> list[str]:
+def repo_variables(api: Api, base: str, agents: bool = True) -> list[str]:
     """
     repo_variables
 
@@ -1220,12 +1221,15 @@ def repo_variables(api: Api, base: str) -> list[str]:
     Args:
         api (callable): The API function from make_api.
         base (str): /repos/OWNER/REPO.
+        agents (bool): Read the Agents list (False: the org's cloud agent is
+            off, and GitHub answers 404).
 
     Returns:
         list[str]: Variable names.
     """
     found = variable_names(api, f"{base}/actions/variables")
-    found += variable_names(api, f"{base}/agents/variables")
+    if agents:
+        found += variable_names(api, f"{base}/agents/variables")
     for env in environments(api, base):
         found += [
             f"{env}/{n}"
@@ -1234,7 +1238,7 @@ def repo_variables(api: Api, base: str) -> list[str]:
     return found
 
 
-def repo_secrets(api: Api, base: str) -> list[str]:
+def repo_secrets(api: Api, base: str, agents: bool = True) -> list[str]:
     """
     repo_secrets
 
@@ -1246,11 +1250,13 @@ def repo_secrets(api: Api, base: str) -> list[str]:
     Args:
         api (callable): The API function from make_api.
         base (str): /repos/OWNER/REPO.
+        agents (bool): Read the Agents list (False: the org's cloud agent is
+            off, and GitHub answers 404).
 
     Returns:
         list[str]: Secret names.
     """
-    kinds = ["actions", "dependabot", "agents"]
+    kinds = ["actions", "dependabot"] + (["agents"] if agents else [])
     if not RUN["app"]:
         kinds.append("codespaces")
     found = [n for k in kinds for n in secret_names(api, f"{base}/{k}/secrets")]
@@ -1336,6 +1342,11 @@ def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list
     is_public, is_org = kind(info)
     pol = policy.for_repo(repo, is_public, is_org)
     people = "outside" if is_org else "direct"
+
+    def agents() -> bool:
+        # An org whose cloud agent is off answers 404 for every Agents list.
+        return not (is_org and agents_off(api, owner))
+
     # In the order of GitHub's repo settings sidebar (General, Collaborators,
     # Moderation options, Branches, Rules, Actions, Webhooks, Copilot,
     # Environments, Pages, Advanced Security, Deploy keys, Secrets and
@@ -1548,12 +1559,16 @@ def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list
             True,
             "repo secrets (Actions, Dependabot, Codespaces, Agents, environments): "
             "only allowed_secrets",
-            lambda: unexpected(repo_secrets(api, base), pol["allowed_secrets"]),
+            lambda: unexpected(
+                repo_secrets(api, base, agents()), pol["allowed_secrets"]
+            ),
         ),
         (
             True,
             "repo variables (Actions, Agents, environments): only allowed_variables",
-            lambda: unexpected(repo_variables(api, base), pol["allowed_variables"]),
+            lambda: unexpected(
+                repo_variables(api, base, agents()), pol["allowed_variables"]
+            ),
         ),
         (
             True,

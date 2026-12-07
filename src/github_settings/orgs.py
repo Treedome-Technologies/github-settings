@@ -25,6 +25,7 @@ from github_settings.github import (
     Skip,
     Step,
     absent,
+    agents_off,
     changed_fields,
     connection,
     diff,
@@ -73,6 +74,10 @@ OIDC_LABEL = "OIDC subject claim"
 # description, 2026-12-05).
 OIDC_BY_HAND = (
     "the API can't change this: change it by hand (Settings → Actions → OIDC)"
+)
+# Dependabot's default repository access exists only where internal repos do.
+DEPENDABOT_DEFAULT_SKIP = (
+    "needs GitHub Enterprise Cloud (GitHub's answer has no default_level)"
 )
 # GitHub's 404 message when the org has no custom claim template (its default).
 NO_OIDC_TEMPLATE = "No Actions OIDC custom sub claim template found"
@@ -602,20 +607,22 @@ def dependabot_problems(api: Api, path: str, body: dict[str, Any]) -> list[str]:
 
     Returns:
         list[str]: What differs.
+
+    Raises:
+        Skip: When GitHub has no default level and the repos are as allowed.
     """
     found = api("GET", path) or {}
     repos = [r["full_name"] for r in found.get("accessible_repositories") or []]
     allowed = policy.POLICY["org"]["allowed_dependabot_repos"]
-    problems = diff(body, found)
-    if found.get("default_level") is None and problems:
-        # The REST description allows null and doesn't say what it means;
-        # it's set only through PUT .../default-level, which --apply sends.
-        problems = [
-            f"default_level: want {body.get('default_level')!r}, have none set "
-            "(--apply sets it with PUT .../default-level)",
-            *[p for p in problems if not p.startswith("default_level:")],
-        ]
-    return problems + unexpected(repos, allowed)
+    extra = unexpected(repos, allowed)
+    if found.get("default_level") is None:
+        # The default level only picks public or internal, and internal repos
+        # exist only on Enterprise Cloud; a Free org answers null and refuses
+        # the PUT (owner's probe, 2026-12-06).
+        if not extra:
+            raise Skip(DEPENDABOT_DEFAULT_SKIP)
+        return extra
+    return diff(body, found) + extra
 
 
 def apply_dependabot(api: Api, path: str, body: dict[str, Any]) -> list[str]:
@@ -633,7 +640,6 @@ def apply_dependabot(api: Api, path: str, body: dict[str, Any]) -> list[str]:
     Returns:
         list[str]: Nothing: GitHub's refusals raise.
     """
-    api("PUT", f"{path}/default-level", body)
     allowed = set(policy.POLICY["org"]["allowed_dependabot_repos"])
     found = api("GET", path) or {}
     remove = [
@@ -643,6 +649,9 @@ def apply_dependabot(api: Api, path: str, body: dict[str, Any]) -> list[str]:
     ]
     if remove:
         api("PATCH", path, {"repository_ids_to_remove": remove})
+    # Last: below Enterprise Cloud GitHub refuses it (a plan skip, REQ-005),
+    # and the repos above are still trimmed.
+    api("PUT", f"{path}/default-level", body)
     return []
 
 
@@ -858,7 +867,8 @@ def secret_repos(api: Api, base: str) -> list[str]:
 
     Lists, for each org secret and variable shared with selected repos,
     which repos those are; a failed read of those repos fails the check.
-    GitHub answers 404 where the org has no Codespaces.
+    GitHub answers 404 where the org has no Codespaces; Agents lists aren't
+    read while the org's cloud agent is off (agents_off).
 
     Args:
         api (callable): The API function from make_api.
@@ -869,6 +879,8 @@ def secret_repos(api: Api, base: str) -> list[str]:
     """
     found = []
     for kind, key in SECRET_KINDS:
+        if kind.startswith("agents/") and agents_off(api, base.split("/")[2]):
+            continue
         try:
             listing = api("GET", f"{base}/{kind}?per_page=100") or {}
         except ApiError as err:
@@ -1151,6 +1163,7 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
                 [
                     n
                     for kind in ("actions", "dependabot", "codespaces", "agents")
+                    if kind != "agents" or not agents_off(api, org)
                     for n in secret_names(api, f"{base}/{kind}/secrets")
                 ],
                 pol["allowed_secrets"],
@@ -1160,7 +1173,11 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
             "variables (Actions, Agents): only allowed_variables",
             lambda: unexpected(
                 variable_names(api, f"{base}/actions/variables")
-                + variable_names(api, f"{base}/agents/variables"),
+                + (
+                    []
+                    if agents_off(api, org)
+                    else variable_names(api, f"{base}/agents/variables")
+                ),
                 pol["allowed_variables"],
             ),
         ),
