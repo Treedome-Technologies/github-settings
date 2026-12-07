@@ -759,7 +759,9 @@ def test_unlisted_items_fail(
     """REQ-009: any unlisted person, key, secret, variable, app, package, gist fails."""
     assert gs.run([], FakeGitHub()).one(entity, label)[1] == "✔"
     app = {"slug": "evil", "owner": {"login": "someone"}}
-    r = gs.run([], FakeGitHub(routes={f"^{route}": value, "^/apps/": app}))
+    fake = FakeGitHub(routes={f"^{route}": value, "^/apps/": app})
+    fake.agent_repos = "all"  # Agents lists exist only while the agent is on
+    r = gs.run([], fake)
     assert r.one(entity, label)[1] == "✘"
     assert "VALUE-SENTINEL" not in r.text
 

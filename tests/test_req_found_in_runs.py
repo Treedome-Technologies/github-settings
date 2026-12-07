@@ -1,15 +1,27 @@
 """Requirement tests for answers a real check-only run met: REQ-005, REQ-010,
 REQ-014."""
 
+import re
 from typing import Any
 
 import pytest
 import wanted
 from conftest import Harness
-from fakegh import ME, ORG, FakeGitHub, no_oidc_template, populated
+from fakegh import (
+    AGENTS_ORG,
+    AGENTS_ORG_REPO,
+    ME,
+    ORG,
+    FakeGitHub,
+    free_plan,
+    no_oidc_template,
+    populated,
+    refusing,
+)
 
 from github_settings.github import ApiError
 
+LIVE_ORG = ("acme/orgpub", "acme/orgpriv", "acme/orgfork")
 MERGE = "merge, branch and feature settings"
 SECRET_KEYS = ("secret_scanning", "secret_scanning_push_protection")
 # What GitHub Free answers for a repo's security_and_analysis without them.
@@ -132,14 +144,11 @@ LEVEL = f"{ACCESS}/default-level"
 DEPENDABOT = "Dependabot repository access"
 
 
-@pytest.mark.parametrize("level", [None, "internal"])
-def test_dependabot_default_level_unset_or_off_is_set_by_apply(
-    gs: Harness, level: str | None
-) -> None:
-    """REQ-010, REQ-014: a default level that isn't the policy's (null: never set)
-    fails with a reason, and --apply sets it through the default-level endpoint."""
+def test_dependabot_default_level_off_policy_is_set_by_apply(gs: Harness) -> None:
+    """REQ-010, REQ-014: a default level that isn't the policy's fails with a
+    reason, and --apply sets it through the default-level endpoint."""
     want = wanted.POLICY()["org"]["dependabot_repository_access"]["default_level"]
-    answer: dict[str, Any] = {"default_level": level, "accessible_repositories": []}
+    answer = {"default_level": "internal", "accessible_repositories": []}
     r = gs.run([], FakeGitHub(routes={f"^{ACCESS}$": answer}))
     item = r.one(ORG, DEPENDABOT)
     assert item[1] == "✘", item
@@ -154,6 +163,65 @@ def test_dependabot_default_level_at_policy_passes(gs: Harness) -> None:
     """REQ-010: the policy's default level passes."""
     item = gs.run([], FakeGitHub()).one(ORG, DEPENDABOT)
     assert item[1] == "✔", item
+
+
+@pytest.mark.parametrize("argv", [[], ["--apply"]])
+def test_dependabot_default_level_on_free_is_a_plan_skip(
+    gs: Harness, argv: list[str]
+) -> None:
+    """REQ-005: on a Free org the default level reads null and GitHub answers 404
+    to setting it; the line is a skip naming GitHub Enterprise Cloud."""
+    r = gs.run(argv, free_plan())
+    item = r.one(ORG, DEPENDABOT)
+    assert item[1] == "-", item
+    assert "enterprise cloud" in blob(item), item
+
+
+# Agents secrets and variables while the Copilot coding agent is off ---------
+
+AGENT_LINES = [
+    (ORG, "secrets ("),
+    (ORG, "variables ("),
+    *[(n, label) for n in LIVE_ORG for label in ("repo secrets", "repo variables")],
+]
+
+
+@pytest.mark.parametrize("argv", [[], ["--apply"]])
+def test_agents_lists_not_read_while_the_coding_agent_is_off(
+    gs: Harness, argv: list[str]
+) -> None:
+    """REQ-005, REQ-021: with the org's coding agent off, GitHub answers 404 on
+    the org's and org repos' Agents secrets and variables; those aren't asked
+    for, and the lines pass when their other lists match the policy."""
+    fake = FakeGitHub()
+    assert fake.agent_repos == "none"
+    r = gs.run(argv, fake)
+    asked = [
+        p
+        for _, p, _ in fake.calls
+        if re.search(f"{AGENTS_ORG}|{AGENTS_ORG_REPO}", p.split("?")[0])
+    ]
+    assert asked == []
+    for entity, label in AGENT_LINES:
+        assert r.one(entity, label)[1] == "✔", (entity, label)
+
+
+def test_agents_404_fails_while_the_coding_agent_is_on(gs: Harness) -> None:
+    """REQ-021: with the org's coding agent on, a 404 on its Agents lists fails."""
+    fake = FakeGitHub()
+    fake.agent_repos = "all"
+    assert gs.run([], fake).one(ORG, "secrets (")[1] == "✔"
+    fake = FakeGitHub(
+        routes={r"^/orgs/acme/agents/secrets": refusing(404, "Not Found")}
+    )
+    fake.agent_repos = "all"
+    r = gs.run([], fake)
+    assert r.one(ORG, "secrets (")[1] == "✘"
+    fake = FakeGitHub(
+        routes={r"^/repos/acme/orgpub/agents/variables": refusing(404, "Not Found")}
+    )
+    fake.agent_repos = "all"
+    assert gs.run([], fake).one("acme/orgpub", "repo variables")[1] == "✘"
 
 
 # Org OIDC subject claim: both of GitHub's answers for the default template -----

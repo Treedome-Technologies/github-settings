@@ -256,6 +256,23 @@ def code_quality(state: str) -> Answer:
     return answer
 
 
+# The Agents secrets and variables of an org and its repos. With the org's
+# Copilot coding agent off ("none"), GitHub answers 404 on each.
+AGENTS_ORG = r"^/orgs/[^/]+/agents/(secrets|variables)$"
+AGENTS_ORG_REPO = (
+    rf"^/repos/(?!{ME}/)[^/]+/[^/]+/agents/"
+    r"(secrets|variables|organization-secrets|organization-variables)$"
+)
+
+
+def agents(fake: FakeGitHub, path: str) -> Any:
+    """An org's or org repo's Agents list: 404 while the coding agent is off."""
+    if fake.agent_repos == "none":
+        raise ApiError(404, "Not Found")
+    key = "secrets" if path.endswith("secrets") else "variables"
+    return {"total_count": 0, key: []}
+
+
 def no_oidc_template(fake: FakeGitHub, path: str) -> Any:
     """An org's OIDC claim, never changed: GitHub's 404 meaning the default
     template."""
@@ -359,6 +376,8 @@ def defaults_table() -> list[tuple[str, Answer]]:
         (rf"{r}/actions/cache/retention-limit$", const({days: cache[days]})),
         (rf"{r}/actions/cache/storage-limit$", const({size: cache[size]})),
         (rf"{r}/actions/policies$", const({"total_count": 0, "policies": []})),
+        (AGENTS_ORG_REPO, agents),
+        (AGENTS_ORG, agents),
         (rf"{r}/\w+/organization-secrets$", org_level("secrets")),
         (rf"{r}/\w+/organization-variables$", org_level("variables")),
         (rf"{r}/code-scanning/ai-scan$", const(rp["ai_scan"])),
@@ -437,7 +456,7 @@ def defaults_table() -> list[tuple[str, Answer]]:
         (rf"{o}/dependabot/repository-access$", const(access)),
         (
             rf"{o}/copilot/coding-agent/permissions$",
-            const({"enabled_repositories": op["copilot_cloud_agent_repos"]}),
+            lambda fake, path: {"enabled_repositories": fake.agent_repos},
         ),
         (
             rf"{o}/copilot/policies/code-review$",
@@ -660,6 +679,9 @@ class FakeGitHub:
         )
         # Repos whose attachment GitHub reports as "failed" once attached.
         self.failed_attach = failed_attach
+        # Which org repos the Copilot coding agent may work in; at "none" the
+        # org's and org repos' Agents secrets and variables answer 404.
+        self.agent_repos: str = wanted.POLICY()["org"]["copilot_cloud_agent_repos"]
         self.table = defaults_table()
 
     def status(self, name: str) -> str:
@@ -1038,6 +1060,21 @@ def refusing(status: int, message: str) -> Route:
     return answer
 
 
+def unset_dependabot_level(method: str, path: str, body: Any) -> Any:
+    """A Free org's Dependabot repository access: default_level null."""
+    if method == "GET":
+        return {"default_level": None, "accessible_repositories": []}
+    return None
+
+
+FREE_DEPENDABOT: dict[str, Route] = {
+    r"^/orgs/acme/dependabot/repository-access(\?|$)": unset_dependabot_level,
+    r"^/orgs/acme/dependabot/repository-access/default-level$": refusing(
+        404, "Not Found"
+    ),
+}
+
+
 def free_plan(only: str | None = None, **kw: Any) -> FakeGitHub:
     """An account and org on GitHub Free: every plan-limited endpoint refuses as
     GitHub does (only the one whose regex is only, when given)."""
@@ -1047,6 +1084,8 @@ def free_plan(only: str | None = None, **kw: Any) -> FakeGitHub:
         if only is None or rx == only
     }
     routes[r"^/orgs/acme$"] = FREE_ORG
+    if only is None:  # Dependabot's default level: unset, and GitHub's 404 on it
+        routes.update(FREE_DEPENDABOT)
     routes.update(kw.pop("routes", {}))
     return FakeGitHub(routes=routes, **kw)
 
