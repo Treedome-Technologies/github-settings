@@ -405,3 +405,156 @@ def test_apply_sends_only_the_differing_repo_setting(gs: Harness) -> None:
     pub[key] = not pub[key]
     gs.run(["--apply"], fake)
     assert sent_keys(fake, "/repos/octo-user/pub") == {key}
+
+
+# Org settings GitHub refuses to app tokens over GraphQL
+
+DOMAINS = "verified and approved domains: only allowed_domains"
+IP_ALLOW = "IP allow lists: off, or only allowed_ip_entries"
+NOTIFY = "email notification restriction"
+APP = "organization-settings-check[bot]"
+# (line, a GraphQL field it needs, GitHub's error to an app token)
+APP_REFUSED = [
+    (
+        DOMAINS,
+        "domains",
+        f"{APP} does not have the right permission to retrieve domains.",
+    ),
+    (IP_ALLOW, "ipAllowList", "Resource not accessible by integration"),
+    (
+        NOTIFY,
+        "notificationDeliveryRestrictionEnabledSetting",
+        f"{APP} does not have the right permission to retrieve "
+        "notificationDeliveryRestrictionEnabledSetting.",
+    ),
+]
+
+
+def app_world(owner: str) -> FakeGitHub:
+    """An installation whose GraphQL answers refuse the three org reads as GitHub
+    refuses them to an app."""
+    fake = FakeGitHub(installation=owner)
+
+    def graphql(method: str, path: str, body: Any) -> Any:
+        query = body.get("query", "")
+        errors = [
+            {"type": "FORBIDDEN", "path": ["organization", field], "message": text}
+            for _, field, text in APP_REFUSED
+            if field in query
+        ]
+        if errors:
+            return {"data": {"organization": None}, "errors": errors}
+        return fake.graphql(body)
+
+    fake.routes[r"^/graphql$"] = graphql
+    return fake
+
+
+@pytest.mark.parametrize("label", [row[0] for row in APP_REFUSED])
+def test_ci_skips_org_graphql_reads_apps_cant_make(gs: Harness, label: str) -> None:
+    """REQ-021: GitHub refuses verified domains, IP allow lists and the email
+    notification restriction to app tokens, so --ci prints a skip line saying the
+    terminal run checks each, never asks for them, and fails nothing for them."""
+    r = gs.run(["--ci"], make_api=gs.ci(world=app_world))
+    item = r.one(ORG, label)
+    assert item[1] == "-", item
+    assert "checked by the terminal run" in blob(item), item
+    asked = [
+        field
+        for f in gs.fakes.values()
+        for _, p, b in f.calls
+        if p == "/graphql" and isinstance(b, dict)
+        for _, field, _ in APP_REFUSED
+        if field in b.get("query", "")
+    ]
+    assert asked == []
+
+
+def test_ci_other_org_lines_unaffected_by_app_refusals(gs: Harness) -> None:
+    """REQ-021: the app run doesn't depend on the three reads: the org's other
+    lines come out as when GitHub answers them."""
+    plain = gs.run(["--ci"], make_api=gs.ci())
+    refused = gs.run(["--ci"], make_api=gs.ci(world=app_world))
+    skip = {row[0] for row in APP_REFUSED}
+
+    def others(r: Any) -> list[tuple[str, str]]:
+        return [
+            (i[1], i[2])
+            for i in r.lines[ORG]
+            if not any(i[2].startswith(s) for s in skip)
+        ]
+
+    assert others(refused) == others(plain)
+
+
+@pytest.mark.parametrize(
+    ("label", "gql"),
+    [
+        (
+            DOMAINS,
+            {
+                "domains": {
+                    "totalCount": 1,
+                    "nodes": [
+                        {
+                            "domain": "evil.example",
+                            "isVerified": True,
+                            "isApproved": False,
+                        }
+                    ],
+                }
+            },
+        ),
+        (
+            IP_ALLOW,
+            {
+                "ipAllowListEnabledSetting": "ENABLED",
+                "ipAllowListEntries": {
+                    "totalCount": 1,
+                    "nodes": [
+                        {"name": "evil", "allowListValue": "x", "isActive": True}
+                    ],
+                },
+            },
+        ),
+        (NOTIFY, {"notificationDeliveryRestrictionEnabledSetting": "ENABLED"}),
+    ],
+    ids=["domains", "ip-allow-list", "notification-restriction"],
+)
+def test_terminal_run_checks_org_graphql_reads(
+    gs: Harness, label: str, gql: dict[str, Any]
+) -> None:
+    """REQ-021: the terminal run still checks all three: each passes at the
+    policy's value and fails off it."""
+    assert gs.run([], FakeGitHub()).one(ORG, label)[1] == "✔"
+    assert gs.run([], FakeGitHub(gql=gql)).one(ORG, label)[1] == "✘"
+
+
+# A 404 on a Codespaces secrets list fails its check (REQ-020) -----------------
+
+
+@pytest.mark.parametrize(
+    ("entity", "path", "label", "other"),
+    [
+        (ME, "/user/codespaces/secrets", "Codespaces secrets", "SSH authentication"),
+        (ORG, "/orgs/acme/codespaces/secrets", "secrets (", "variables ("),
+        (
+            "octo-user/pub",
+            "/repos/octo-user/pub/codespaces/secrets",
+            "repo secrets",
+            "repo variables",
+        ),
+    ],
+    ids=["account", "org", "repo"],
+)
+def test_codespaces_secrets_404_fails_its_check(
+    gs: Harness, entity: str, path: str, label: str, other: str
+) -> None:
+    """REQ-020: a 404 on a Codespaces secrets list fails that check, rather than
+    reading as no secrets; the other checks carry on."""
+    assert gs.run([], FakeGitHub()).one(entity, label)[1] == "✔"
+    fake = FakeGitHub(routes={rf"^{path}(\?|$)": refusing(404, "Not Found")})
+    r = gs.run([], fake)
+    assert r.one(entity, label)[1] == "✘"
+    assert r.one(entity, other)[1] == "✔"
+    assert r.rc == 1

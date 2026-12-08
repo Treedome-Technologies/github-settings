@@ -8,7 +8,7 @@ Every setting of a GitHub account, the organizations it administers and their re
 
 The "Setting" column is the text the tool prints. `tests/test_github_settings.py` fails if this table and the tool disagree. The "Plan" column says what a setting needs beyond GitHub Free. Where the plan lacks it, GitHub refuses the read or change and the tool prints a skip line instead of failing (REQ-004).
 
-Built from GitHub's REST API description, its GraphQL schema, a read-only probe of a Free account and org, and a walk of every settings page (all 2026-12-05). A new field or write endpoint in GitHub's REST API, or a change to a watched GraphQL type, fails the daily check until it's handled here and in the API snapshots (see the README). Settings no API can read are in their own section at the end; the tool doesn't print them.
+Built from GitHub's REST API description, its GraphQL schema, a read-only probe of a Free account and org, and a walk of every settings page. A new field or write endpoint in GitHub's REST API, or a change to a watched GraphQL type, fails the daily check until it's handled here and in the API snapshots (see the README). Settings no API can read are in their own section at the end; the tool doesn't print them.
 
 Applies to: every repo of that kind, forks and archived repos included (archived repos are only checked); `repo.skip_checks` can leave a reported check or preference out for a repo, with a skip line. The "only allowed_…" lists are empty in the example, so anything found fails. Wanted values in backticks are policy keys.
 

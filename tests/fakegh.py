@@ -1073,7 +1073,7 @@ FREE_DEPENDABOT: dict[str, Route] = {
         404, "Not Found"
     ),
 }
-# A Free org's Copilot billing answer, as probed 2026-12-07: plan_type reads
+# A Free org's Copilot billing answer, as GitHub gives it: plan_type reads
 # "business" though there's no subscription; seat management is "unconfigured".
 FREE_COPILOT_BILLING = {
     "seat_breakdown": SEATS,
