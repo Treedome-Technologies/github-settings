@@ -2,7 +2,7 @@
 github
 
 GitHub API access and output for github-settings: the API function with its
-visibility guard, comparison helpers, and the checklist printing.
+guards, the plan-limit table, comparison helpers, and the checklist printing.
 """
 
 import html
@@ -17,7 +17,8 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-from github_settings.apicheck import API_KIND, note_fields
+from github_settings import policy
+from github_settings.apicheck import API_KIND, match, note_fields
 
 # api(method, path, body=None): the function make_api returns.
 type Api = Callable[..., Any]
@@ -38,31 +39,200 @@ API_VERSION = "2022-11-28"
 FORBIDDEN_KEYS = {"private", "visibility", "archived"}
 
 # GitHub's GraphQL endpoint, used only for settings the REST API can't read or
-# change. A request to it is a POST of one of the tool's own documents below.
+# change (architecture.md → GraphQL only where REST can't). A request to it is
+# a POST of one of the tool's own documents below, matched exactly; every value
+# goes in the variables, never
+# into the text. A check sends only the queries, --apply also the mutation
+# (REQ-012).
 GRAPHQL_PATH = "/graphql"
-# Fixed GraphQL documents for the repo settings the REST API can't read or
-# change; every value goes in the variables, never into the text. Nothing else
-# is ever sent to GraphQL: a check sends only the query, --apply also the
-# mutation, matched exactly.
 REPO_QUERY = """
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) { issueCreationPolicy hasSponsorshipsEnabled }
 }
+"""
+REPO_MERGE_QUEUE_QUERY = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { mergeQueue { id } }
+}
+"""
+REPO_SOCIAL_PREVIEW_QUERY = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { usesCustomOpenGraphImage }
+}
+"""
+ORG_DOMAINS_QUERY = """
+query($login: String!) {
+  organization(login: $login) { domains(first: 100) { totalCount nodes { domain } } }
+}
+"""
+ORG_IP_ALLOW_LIST_QUERY = """
+query($login: String!) {
+  organization(login: $login) {
+    ipAllowListEnabledSetting
+    ipAllowListForInstalledAppsEnabledSetting
+    ipAllowListEntries(first: 100) { totalCount nodes { name } }
+  }
+}
+"""
+ORG_NOTIFICATION_QUERY = """
+query($login: String!) {
+  organization(login: $login) { notificationDeliveryRestrictionEnabledSetting }
+}
+"""
+ORG_SAML_QUERY = """
+query($login: String!) {
+  organization(login: $login) { samlIdentityProvider { id } }
+}
+"""
+ORG_BANNER_QUERY = """
+query($login: String!) {
+  organization(login: $login) { announcementBanner { message } }
+}
+"""
+USER_PROFILE_QUERY = """
+query { viewer { pronouns status { message } } }
+"""
+USER_PINNED_QUERY = """
+query {
+  viewer {
+    pinnedItems(first: 100) {
+      totalCount
+      nodes { ... on Repository { nameWithOwner } ... on Gist { name } }
+    }
+  }
+}
+"""
+USER_SAVED_REPLIES_QUERY = """
+query { viewer { savedReplies(first: 100) { totalCount nodes { title } } } }
 """
 REPO_MUTATION = """
 mutation($input: UpdateRepositoryInput!) {
   updateRepository(input: $input) { repository { id } }
 }
 """
+# Every query the tool sends; nothing else but REPO_MUTATION ever goes to
+# GraphQL.
+QUERIES = frozenset(
+    {
+        REPO_QUERY,
+        REPO_MERGE_QUEUE_QUERY,
+        REPO_SOCIAL_PREVIEW_QUERY,
+        ORG_DOMAINS_QUERY,
+        ORG_IP_ALLOW_LIST_QUERY,
+        ORG_NOTIFICATION_QUERY,
+        ORG_SAML_QUERY,
+        ORG_BANNER_QUERY,
+        USER_PROFILE_QUERY,
+        USER_PINNED_QUERY,
+        USER_SAVED_REPLIES_QUERY,
+    }
+)
 # The only HTTP methods ever sent, spelled exactly.
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 # The only keys REPO_MUTATION's input may hold: the repo's ID and the settings
-# REST can't change (REQ-017).
+# REST can't change.
 MUTATION_INPUT = {
     "repositoryId",
     "issueCreationPolicy",
     "hasSponsorshipsEnabled",
     "hasDiscussionsEnabled",
+}
+
+# How GitHub refuses a feature the account's or org's plan lacks (REQ-004), per
+# endpoint template: (status, message, what the plan needs). A refusal matches
+# only with that exact status and message; a bare "Not Found" is listed only
+# for the org endpoints that answer a plan limit that way. Seen with a
+# read-only probe of a Free account and org on 2026-12-05; any other refusal
+# fails.
+NOT_FOUND = "Not Found"
+PAYMENT = (
+    "Please ensure your account has a valid payment method on file to access this "
+    "service."
+)
+PLAN_LIMITS: dict[str, tuple[tuple[int, str, str], ...]] = {
+    "/orgs/{org}/rulesets": (
+        (403, "Upgrade to GitHub Team to enable this feature.", "GitHub Team"),
+    ),
+    "/repos/{owner}/{repo}/actions/cache/retention-limit": (
+        (402, PAYMENT, "a payment method"),
+    ),
+    "/repos/{owner}/{repo}/actions/cache/storage-limit": (
+        (402, PAYMENT, "a payment method"),
+    ),
+    "/organizations/{org}/actions/cache/retention-limit": (
+        (404, NOT_FOUND, "a payment method"),
+    ),
+    "/organizations/{org}/actions/cache/storage-limit": (
+        (404, NOT_FOUND, "a payment method"),
+    ),
+    "/orgs/{org}/secret-scanning/custom-patterns": (
+        (404, "Feature not available in this organization.", "Secret Protection"),
+    ),
+    "/orgs/{org}/secret-scanning/pattern-configurations": (
+        (404, "Feature not available in this organization.", "Secret Protection"),
+    ),
+    "/repos/{owner}/{repo}/secret-scanning/custom-patterns": (
+        (404, "Feature not available in this repository.", "Secret Protection"),
+    ),
+    "/orgs/{org}/actions/hosted-runners": (
+        (
+            404,
+            "GitHub hosted runners are not supported for this organization",
+            "GitHub Team",
+        ),
+    ),
+    "/orgs/{org}/settings/network-configurations": ((404, NOT_FOUND, "GitHub Team"),),
+    "/orgs/{org}/copilot/policies/code-review": (
+        (
+            403,
+            "Copilot code review policies are unavailable for this organization.",
+            "Copilot Business",
+        ),
+    ),
+    "/orgs/{org}/copilot/code-review/settings": (
+        (
+            403,
+            "Copilot code review settings are unavailable for this organization.",
+            "Copilot Business",
+        ),
+    ),
+    "/orgs/{org}/copilot/code-review/runner": (
+        (
+            403,
+            "Copilot code review settings are unavailable for this organization.",
+            "Copilot Business",
+        ),
+    ),
+    "/orgs/{org}/copilot/content_exclusion": ((404, NOT_FOUND, "Copilot Business"),),
+    # Dependabot's default level picks public or internal; internal repos exist
+    # only on Enterprise Cloud, and a Free org's PUT answers a bare 404 (owner's
+    # --apply, 2026-12-06).
+    "/orgs/{org}/dependabot/repository-access/default-level": (
+        (404, NOT_FOUND, "GitHub Enterprise Cloud"),
+    ),
+    # Private repos on GitHub Free (probed 2026-12-06).
+    "/repos/{owner}/{repo}/rulesets": (
+        (
+            403,
+            "Upgrade to GitHub Pro or make this repository public to enable this "
+            "feature.",
+            "GitHub Pro or Team",
+        ),
+    ),
+    "/repos/{owner}/{repo}/code-scanning/default-setup": (
+        (
+            403,
+            "Code scanning is not enabled for this repository. Please enable code "
+            "scanning in the repository settings.",
+            "Code Security",
+        ),
+        (
+            403,
+            "Advanced Security must be enabled for this repository to use code "
+            "scanning.",
+            "Code Security",
+        ),
+    ),
 }
 
 log = logging.getLogger(__name__)
@@ -72,17 +242,19 @@ log = logging.getLogger(__name__)
 MARKS = {
     "pass": ("[✔]", "32"),
     "fail": ("[✘]", "31"),
-    "todo": ("[ ]", "33"),
     "skip": ("[-]", "90"),
 }
 # What each checkbox means, for the summary's legend.
 MEANINGS = {
     "pass": "in place",
     "fail": "needs fixing",
-    "todo": "check by hand",
-    "skip": "skipped (not on GitHub Free, doesn't apply, or must be run manually "
-    "via terminal with token)",
+    "skip": "skipped (left out by the policy, not readable with app tokens, or a "
+    "feature your plan lacks)",
 }
+
+# The one line for an account, org or repo whose preferences the policy leaves
+# out (check_preferences = false, REQ-006).
+PREFERENCES_OFF = "preferences: left out by the policy (check_preferences)"
 
 # Headings that start an owner (an account or org, or the GitHub API sections);
 # any other kind is a repo under it.
@@ -114,11 +286,103 @@ class ApiError(Exception):
     Args:
         status (int): The HTTP status code.
         message (str): GitHub's error message, or the raw response body.
+        path (str): The request path, for the plan-limit table.
     """
 
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(self, status: int, message: str, path: str = "") -> None:
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
+        self.message = message
+        self.path = path
+
+
+class Skip(Exception):
+    """
+    Skip
+
+    A check or step that doesn't apply this run, raised with why; it logs a
+    skip line instead of a pass or fail.
+    """
+
+
+# Why the app run skips a check: reading it needs write or admin access, or a
+# permission no GitHub App has (GitHub's "Permissions required for GitHub
+# Apps"), and the apps are read-only.
+APP_UNREADABLE = "checked by the terminal run (GitHub Apps can't read it)"
+
+
+def terminal_only(check: Callable[[], list[str]]) -> Callable[[], list[str]]:
+    """
+    terminal_only
+
+    Wraps a check no read-only app can read: the app run skips it without
+    trying, and the terminal run checks it.
+
+    Args:
+        check (callable): The check.
+
+    Returns:
+        callable: The check, or in the app run one that raises Skip.
+    """
+
+    def run() -> list[str]:
+        if RUN["app"]:
+            raise Skip(APP_UNREADABLE)
+        return check()
+
+    return run
+
+
+# GitHub answers 409 to GET .../actions/permissions/selected-actions while the
+# Actions policy allows something other than "selected" (probed 2026-12-06).
+NOT_SELECTED = (
+    'allowed_actions isn\'t "selected" yet, so there are no allowed sources to '
+    "read: the Actions permissions line sets it"
+)
+
+
+def sources_problems(api: Api, path: str, body: dict[str, Any]) -> list[str]:
+    """
+    sources_problems
+
+    Compares the allowed action sources with the policy; while the Actions
+    policy isn't "selected" there are none, and the line fails saying so.
+
+    Args:
+        api (callable): The API function from make_api.
+        path (str): The full .../actions/permissions/selected-actions path.
+        body (dict): The wanted allowed sources.
+
+    Returns:
+        list[str]: What differs.
+    """
+    try:
+        have = api("GET", path)
+    except ApiError as err:
+        if err.status != 409:
+            raise
+        return [NOT_SELECTED]
+    return diff(body, have)
+
+
+def plan_limit(err: ApiError) -> str:
+    """
+    plan_limit
+
+    Tells whether GitHub refused a request because the plan lacks the feature,
+    by the refusal PLAN_LIMITS lists for its endpoint.
+
+    Args:
+        err (ApiError): The refusal.
+
+    Returns:
+        str: What the plan needs, for the skip line; "" for any other refusal.
+    """
+    template = match(err.path, list(PLAN_LIMITS)) if err.path else None
+    for status, message, needs in PLAN_LIMITS.get(template or "", ()):
+        if (status, message) == (err.status, err.message):
+            return f"needs {needs} (GitHub: HTTP {err.status}: {err.message})"
+    return ""
 
 
 def paint(code: str, text: str) -> str:
@@ -165,8 +429,8 @@ def section(name: str) -> None:
     """
     section
 
-    Logs a category heading within a repo, org or account: Managed, Reported,
-    By hand or Preferences.
+    Logs a category heading within a repo, org or account: Managed, Reported
+    or Preferences.
 
     Args:
         name (str): The category.
@@ -182,7 +446,7 @@ def item(state: str, text: str, details: Iterable[str] = ()) -> None:
     Logs one checklist line with a colored checkbox, plus indented details.
 
     Args:
-        state (str): "pass", "fail", "todo" (check by hand) or "skip".
+        state (str): "pass", "fail" or "skip".
         text (str): What was checked or changed.
         details (iterable[str]): Extra lines, e.g. what differs.
     """
@@ -211,7 +475,7 @@ def summary() -> dict[str, int]:
     kept for the report.
 
     Returns:
-        dict[str, int]: The whole run's count per result (pass, fail, todo, skip).
+        dict[str, int]: The whole run's count per result (pass, fail, skip).
     """
     total = dict.fromkeys(MARKS, 0)
     log.info("")
@@ -250,7 +514,7 @@ def tally(counts: dict[str, int]) -> str:
         counts (dict[str, int]): Count per result, keyed like MARKS.
 
     Returns:
-        str: For example "[✔]  12  [✘]   1  [ ]   4  [-]   0".
+        str: For example "[✔]  12  [✘]   1  [-]   0".
     """
     return "  ".join(
         f"{paint(code, mark)} {counts[state]:>3}"
@@ -343,7 +607,7 @@ def own_graphql(method: str, path: str, body: Any, writes: bool) -> bool:
 
     Tells whether a request is one of the tool's own GraphQL documents: a POST
     to GRAPHQL_PATH whose body holds exactly "query" and "variables", with the
-    query exactly REPO_QUERY, or REPO_MUTATION when writes are allowed.
+    query one of QUERIES, or REPO_MUTATION when writes are allowed.
 
     Args:
         method (str): The HTTP method.
@@ -352,9 +616,9 @@ def own_graphql(method: str, path: str, body: Any, writes: bool) -> bool:
         writes (bool): Whether this run may change things.
 
     Returns:
-        bool: True only for the tool's own query, or its mutation with writes.
+        bool: True only for the tool's own queries, or its mutation with writes.
     """
-    allowed = (REPO_QUERY, REPO_MUTATION) if writes else (REPO_QUERY,)
+    allowed = QUERIES | {REPO_MUTATION} if writes else QUERIES
     return (
         method == "POST"
         and path == GRAPHQL_PATH
@@ -369,7 +633,8 @@ def change_refused(method: str, path: str, body: Any) -> str:
     change_refused
 
     Finds why a request would rename, transfer or delete something, or would
-    change more through updateRepository than REQ-017 allows. A repo itself
+    change more through updateRepository than the settings REST can't
+    change. A repo itself
     is /repos/OWNER/REPO or /repositories/ID, an org itself /orgs/ORG or
     /organizations/ID; a transfer is any request to /repos/OWNER/REPO/transfer.
     A GET changes nothing (make_api refuses one with a body).
@@ -408,7 +673,7 @@ def change_refused(method: str, path: str, body: Any) -> str:
             and variables.keys() == {"input"}
             and given.keys() <= MUTATION_INPUT
         ):
-            return "updateRepository takes only the repo's ID and REQ-017's settings"
+            return "updateRepository takes only the repo's ID and non-REST settings"
     return ""
 
 
@@ -444,7 +709,7 @@ def make_api(token: str, writes: bool = False) -> Api:
     Builds a function that calls the GitHub API with the given token. It
     refuses: any method but GET, POST, PUT, PATCH and DELETE; a GET with a
     body (a GET to GraphQL fails the next rule); any GraphQL request but the
-    tool's own query (or, when writes is True, its mutation); unless writes
+    tool's own queries (or, when writes is True, its mutation); unless writes
     is True, any other request but a GET, so a check can't change anything;
     any request body that would touch visibility; and any rename, transfer or
     delete of a repo or org (change_refused). Every GET answer's fields are
@@ -494,20 +759,44 @@ def make_api(token: str, writes: bool = False) -> Api:
                 message = json.loads(raw).get("message", raw)
             except ValueError, AttributeError:
                 message = raw
-            raise ApiError(err.code, message) from None
+            raise ApiError(err.code, str(message), path) from None
         except (OSError, http.client.HTTPException) as err:
             # Network errors and timeouts (URLError and TimeoutError are
             # OSErrors) fail like any other failed call.
-            raise ApiError(0, f"network error: {err}") from None
+            raise ApiError(0, f"network error: {err}", path) from None
         try:
             found = json.loads(raw) if raw else None
         except ValueError:
-            raise ApiError(0, "GitHub's answer isn't JSON") from None
+            raise ApiError(0, "GitHub's answer isn't JSON", path) from None
         if method == "GET":
             note_fields(path, found)
         return found
 
     return api
+
+
+def naming_paths(api: Api) -> Api:
+    """
+    naming_paths
+
+    Wraps an API function so every ApiError it raises names its request
+    path, which the plan-limit table (REQ-004) matches on.
+
+    Args:
+        api (callable): An API function.
+
+    Returns:
+        callable: api(method, path, body=None), the same calls.
+    """
+
+    def named(method: str, path: str, body: Any = None) -> Any:
+        try:
+            return api(method, path, body)
+        except ApiError as err:
+            err.path = err.path or path
+            raise
+
+    return named
 
 
 def graphql(api: Api, document: str, variables: dict[str, Any]) -> dict[str, Any]:
@@ -543,6 +832,58 @@ def graphql(api: Api, document: str, variables: dict[str, Any]) -> dict[str, Any
     return data
 
 
+def graphql_node(
+    api: Api, document: str, variables: dict[str, Any], key: str
+) -> dict[str, Any]:
+    """
+    graphql_node
+
+    Sends one of the tool's queries and returns the object it asks for.
+
+    Args:
+        api (callable): The API function from make_api.
+        document (str): The query.
+        variables (dict): Its variables.
+        key (str): The top-level field: "repository", "organization" or "viewer".
+
+    Returns:
+        dict: That object.
+
+    Raises:
+        ApiError: If the query fails or the object is missing.
+    """
+    found = graphql(api, document, variables).get(key)
+    if not isinstance(found, dict):
+        raise ApiError(404, f"GraphQL: no {key} in GitHub's answer")
+    return found
+
+
+def connection(found: Any, *keys: str) -> list[str]:
+    """
+    connection
+
+    Reads the names in a GraphQL connection of up to 100 nodes, plus a line
+    when there are more than the tool reads.
+
+    Args:
+        found: The connection: {"totalCount": N, "nodes": [...]}, or None.
+        keys (str): The fields that name a node; the first one it has wins.
+
+    Returns:
+        list[str]: Each node's name, then "(N more not read)" if there are more.
+    """
+    found = found if isinstance(found, dict) else {}
+    nodes = [n for n in found.get("nodes") or [] if isinstance(n, dict)]
+    names = [
+        str(name)
+        for n in nodes
+        if (name := next((n[k] for k in keys if n.get(k) is not None), None))
+        is not None
+    ]
+    more = (found.get("totalCount") or 0) - len(nodes)
+    return names + ([f"({more} more not read)"] if more > 0 else [])
+
+
 def diff(want: Any, have: Any, path: str = "") -> list[str]:
     """
     diff
@@ -571,6 +912,24 @@ def diff(want: Any, have: Any, path: str = "") -> list[str]:
     else:
         same = want == have
     return [] if same else [f"{path}: want {want!r}, have {have!r}"]
+
+
+def changed_fields(want: dict[str, Any], have: Any) -> dict[str, Any]:
+    """
+    changed_fields
+
+    Keeps the top-level fields of a PATCH body that differ from the current
+    state, so a partial update never re-sends a field GitHub might refuse
+    even unchanged.
+
+    Args:
+        want (dict): The wanted fields.
+        have: The current state, as GitHub answers it.
+
+    Returns:
+        dict: The fields to send; empty when nothing differs.
+    """
+    return {k: v for k, v in want.items() if diff({k: v}, have)}
 
 
 def paged(api: Api, path: str, key: str = "") -> list[Any]:
@@ -615,13 +974,64 @@ def names(api: Api, path: str, key: str = "login") -> list[str]:
     return [item[key] for item in paged(api, path)]
 
 
+def listed(api: Api, path: str, key: str, field: str = "name") -> list[str]:
+    """
+    listed
+
+    Reads one page of up to 100 items from an endpoint that wraps its list
+    in an object, and returns one field per item.
+
+    Args:
+        api (callable): The API function from make_api.
+        path (str): The path, without a query string.
+        key (str): The list's key, e.g. "secrets".
+        field (str): The field to return.
+
+    Returns:
+        list[str]: The field of each item.
+    """
+    found = api("GET", f"{path}?per_page=100") or {}
+    return [str(i[field]) for i in found.get(key, [])]
+
+
+# Whether each org's Copilot cloud agent is off, per API function (one run's),
+# so the permission is read once per org.
+AGENTS_OFF: dict[tuple[Api, str], bool] = {}
+
+
+def agents_off(api: Api, org: str) -> bool:
+    """
+    agents_off
+
+    Tells whether the org lets Copilot's cloud agent work in no repo. Then
+    GitHub answers 404 for every Agents secret and variable list of the org
+    and its repos, and none can exist there, so they aren't read. A failed
+    read counts as on, so the lists are read and fail on their own.
+
+    Args:
+        api (callable): The API function from make_api.
+        org (str): Organization login.
+
+    Returns:
+        bool: True when enabled_repositories is "none".
+    """
+    if (api, org) not in AGENTS_OFF:
+        try:
+            found = api("GET", f"/orgs/{org}/copilot/coding-agent/permissions") or {}
+            off = found.get("enabled_repositories") == "none"
+        except ApiError:
+            off = False
+        AGENTS_OFF[(api, org)] = off
+    return AGENTS_OFF[(api, org)]
+
+
 def secret_names(api: Api, path: str) -> list[str]:
     """
     secret_names
 
-    Lists the names (never values) of an Actions, Dependabot or Codespaces
-    secrets endpoint. Codespaces answers 404 where it isn't available, which
-    means there are none.
+    Lists the names (never values) of an Actions, Dependabot, Codespaces or
+    Agents secrets endpoint. Codespaces answers 404 where it isn't available,
+    which means there are none.
 
     Args:
         api (callable): The API function from make_api.
@@ -631,19 +1041,19 @@ def secret_names(api: Api, path: str) -> list[str]:
         list[str]: Secret names.
     """
     try:
-        found = api("GET", f"{path}?per_page=100") or {}
+        return listed(api, path, "secrets")
     except ApiError as err:
         if err.status == 404 and path.endswith("/codespaces/secrets"):
             return []
         raise
-    return [s["name"] for s in found.get("secrets", [])]
 
 
 def variable_names(api: Api, path: str) -> list[str]:
     """
     variable_names
 
-    Lists the names of an Actions variables endpoint (repo, environment or org).
+    Lists the names of an Actions or Agents variables endpoint (repo,
+    environment or org).
 
     Args:
         api (callable): The API function from make_api.
@@ -652,8 +1062,7 @@ def variable_names(api: Api, path: str) -> list[str]:
     Returns:
         list[str]: Variable names.
     """
-    found = api("GET", f"{path}?per_page=100") or {}
-    return [v["name"] for v in found.get("variables", [])]
+    return listed(api, path, "variables")
 
 
 def unallowed_packages(
@@ -703,7 +1112,7 @@ def absent(api: Api, path: str) -> Any:
         raise
 
 
-def unexpected(found: Iterable[str], allowed: set[str]) -> list[str]:
+def unexpected(found: Iterable[str], allowed: Iterable[str]) -> list[str]:
     """
     unexpected
 
@@ -711,12 +1120,63 @@ def unexpected(found: Iterable[str], allowed: set[str]) -> list[str]:
 
     Args:
         found (list[str]): Names read from GitHub.
-        allowed (set[str]): The allowlist.
+        allowed (iterable[str]): The allowlist.
 
     Returns:
         list[str]: Names not on the allowlist, each marked as such.
     """
+    allowed = set(allowed)
     return [f"{name} (not allowlisted)" for name in found if name not in allowed]
+
+
+def hook_problems(hooks: Iterable[dict[str, Any]], allowed: Iterable[str]) -> list[str]:
+    """
+    hook_problems
+
+    Checks webhooks: each must be on the allowlist, by URL (or name), and
+    verify TLS (insecure_ssl "0").
+
+    Args:
+        hooks (iterable[dict]): The hooks as GitHub lists them.
+        allowed (iterable[str]): Allowed URLs or names.
+
+    Returns:
+        list[str]: Hooks not allowlisted, and hooks with TLS verification off.
+    """
+    found = []
+    for hook in hooks:
+        config = hook.get("config") or {}
+        name = str(config.get("url", hook.get("name")))
+        found += unexpected([name], allowed)
+        if str(config.get("insecure_ssl", "0")) != "0":
+            found.append(f"{name}: TLS verification off (insecure_ssl)")
+    return found
+
+
+def space_collaborators(api: Api, base: str) -> list[str]:
+    """
+    space_collaborators
+
+    Lists who can see or edit each Copilot Space of an org or user, as
+    "SPACE: ACTOR" (a user's login, or a team's slug). GitHub pages the
+    spaces by cursor, so a full first page notes that more weren't read.
+
+    Args:
+        api (callable): The API function from make_api.
+        base (str): /orgs/ORG or /users/LOGIN.
+
+    Returns:
+        list[str]: "SPACE: ACTOR" entries.
+    """
+    spaces = (api("GET", f"{base}/copilot-spaces?per_page=100") or {}).get("spaces", [])
+    found = []
+    for space in spaces:
+        path = f"{base}/copilot-spaces/{int(space['number'])}/collaborators"
+        for actor in (api("GET", path) or {}).get("collaborators", []):
+            found.append(f"{space['name']}: {actor.get('login') or actor.get('slug')}")
+    if len(spaces) >= 100:
+        found.append("(more spaces not read)")
+    return found
 
 
 def limit_found(
@@ -747,7 +1207,8 @@ def run_audits(audits: Iterable[Audit], skip: Iterable[str] = ()) -> bool:
 
     Runs read-only checks and logs each: a check passes when it finds
     nothing wrong, and fails with what it found. A check the policy's
-    skip_checks names gets a skip line instead.
+    skip_checks names, one that raises Skip, and one GitHub refuses for the
+    plan (REQ-004) get a skip line instead.
 
     Args:
         audits (list[tuple[str, callable]]): (label, check).
@@ -764,7 +1225,13 @@ def run_audits(audits: Iterable[Audit], skip: Iterable[str] = ()) -> bool:
             continue
         try:
             found = check()
+        except Skip as why:
+            item("skip", f"{label}: {why}")
+            continue
         except ApiError as err:
+            if limit := plan_limit(err):
+                item("skip", f"{label}: {limit}")
+                continue
             item("fail", label, [f"can't read ({err})"])
             failed = True
             continue
@@ -774,6 +1241,89 @@ def run_audits(audits: Iterable[Audit], skip: Iterable[str] = ()) -> bool:
             item("fail", label, found)
             failed = True
     return failed
+
+
+def run_steps(
+    steps: Iterable[Step],
+    check: Callable[[Step], list[str]],
+    change: Callable[[Step], list[str]],
+    apply: bool,
+    unread: dict[str, str] | None = None,
+    skip: Iterable[str] = (),
+) -> bool:
+    """
+    run_steps
+
+    Checks, or applies, each planned setting and logs it. A SKIP step only
+    prints its skip line; a step the policy's skip_checks names, one that
+    raises Skip, and one GitHub refuses for the plan (REQ-004) get a skip
+    line; a step whose wanted value couldn't be read fails without running.
+
+    Args:
+        steps (iterable[Step]): (label, method, path, body).
+        check (callable): Reads a step's current state; returns what differs.
+        change (callable): Applies a step; returns what's still wrong.
+        apply (bool): Change settings instead of only checking them.
+        unread (dict[str, str] | None): Labels whose wanted value couldn't be
+            read, with why.
+        skip (iterable[str]): Labels to leave out.
+
+    Returns:
+        bool: True if any step failed.
+    """
+    failed = False
+    unread = unread or {}
+    skipped = set(skip)
+    for step in steps:
+        label, method, _, body = step
+        if label in skipped:
+            item("skip", f"{label}: left out by the policy (skip_checks)")
+            continue
+        if label in unread:
+            item("fail", f"{label}: can't work out the wanted value", [unread[label]])
+            failed = True
+            continue
+        if method == "SKIP":
+            item("skip", f"{label}: {body}")
+            continue
+        try:
+            found = change(step) if apply else check(step)
+        except Skip as why:
+            item("skip", f"{label}: {why}")
+            continue
+        except ApiError as err:
+            if limit := plan_limit(err):
+                item("skip", f"{label}: {limit}")
+                continue
+            found = [str(err) if apply else f"can't read ({err})"]
+        if apply:
+            text = f"{label}: not applied" if found else f"{label}: applied"
+        else:
+            text = label
+        item("fail" if found else "pass", text, found)
+        failed = failed or bool(found)
+    return failed
+
+
+def preferences(run: Callable[[], bool]) -> bool:
+    """
+    preferences
+
+    Logs the Preferences section: its checks, or with check_preferences
+    false, only one line saying they're left out, reading nothing (REQ-006).
+
+    Args:
+        run (callable): Runs the preference steps and checks; returns whether
+            any failed.
+
+    Returns:
+        bool: True if a preference failed.
+    """
+    section("Preferences")
+    if not policy.POLICY["check_preferences"]:
+        item("skip", PREFERENCES_OFF)
+        return False
+    return run()
 
 
 def fields(
@@ -809,39 +1359,6 @@ def fields(
         if current.get(key)
     ]
     return found
-
-
-def by_hand(
-    checklist: Iterable[tuple[str, str]],
-    preferences: Iterable[tuple[str, str]],
-    preference_audits: Iterable[Audit],
-    skip: Iterable[str] = (),
-) -> bool:
-    """
-    by_hand
-
-    Logs the By hand section (security settings no API can read) and the
-    Preferences section (readable preferences checked, the rest with their
-    wanted values).
-
-    Args:
-        checklist (iterable[tuple[str, str]]): ("page → setting", wanted value).
-        preferences (iterable[tuple[str, str]]): ("page → setting", wanted value).
-        preference_audits (list[tuple[str, callable]]): Readable preferences, as for
-            run_audits.
-        skip (iterable[str]): Labels of readable preferences to leave out.
-
-    Returns:
-        bool: True if a readable preference is wrong.
-    """
-    section("By hand")
-    for setting, want in checklist:
-        item("todo", f"Settings → {setting}: {want}")
-    section("Preferences")
-    failed = run_audits(preference_audits, skip)
-    for setting, want in preferences:
-        item("todo", f"Settings → {setting}: {want}")
-    return failed
 
 
 def left_out(name: str, why: str) -> None:
@@ -924,8 +1441,8 @@ def write_summary(path: str) -> None:
     Args:
         path (str): The file GitHub gives in GITHUB_STEP_SUMMARY.
     """
-    lines = ["## github-settings", "", "| Owner or repo | ✔ | ✘ | by hand | skipped |"]
-    lines.append("|---|---|---|---|---|")
+    lines = ["## github-settings", "", "| Owner or repo | ✔ | ✘ | skipped |"]
+    lines.append("|---|---|---|---|")
     failures = []
     for owner in RESULTS:
         for node in [owner, *owner["repos"]]:
@@ -935,7 +1452,7 @@ def write_summary(path: str) -> None:
             counts = {s: sum(i["state"] == s for i in node["items"]) for s in MARKS}
             lines.append(
                 f"| {markdown(node['name'])} | {counts['pass']} | {counts['fail']} "
-                f"| {counts['todo']} | {counts['skip']} |"
+                f"| {counts['skip']} |"
             )
             for i in node["items"]:
                 if i["state"] == "fail":

@@ -63,6 +63,12 @@
       "value",
       "visibility"
     ],
+    "PATCH /orgs/{org}/agents/variables/{name}": [
+      "name",
+      "selected_repository_ids",
+      "value",
+      "visibility"
+    ],
     "PATCH /orgs/{org}/code-scanning/ai-scan": [
       "pr_scan",
       "repository_scan"
@@ -96,6 +102,9 @@
       "secret_scanning_non_provider_patterns",
       "secret_scanning_push_protection",
       "secret_scanning_validity_checks"
+    ],
+    "PATCH /orgs/{org}/copilot/code-review/settings": [
+      "default_review_effort"
     ],
     "PATCH /orgs/{org}/dependabot/repository-access": [
       "repository_ids_to_add",
@@ -184,6 +193,15 @@
       "name",
       "network_settings_ids"
     ],
+    "PATCH /orgs/{org}/teams/{team_slug}": [
+      "description",
+      "name",
+      "notification_setting",
+      "parent_team_id",
+      "parent_team_slug",
+      "permission",
+      "privacy"
+    ],
     "PATCH /repos/{owner}/{repo}": [
       "allow_auto_merge",
       "allow_forking",
@@ -217,6 +235,44 @@
       "name",
       "value"
     ],
+    "PATCH /repos/{owner}/{repo}/agents/variables/{name}": [
+      "name",
+      "value"
+    ],
+    "PATCH /repos/{owner}/{repo}/branches/{branch}/protection/required_pull_request_reviews": [
+      "bypass_pull_request_allowances",
+      "dismiss_stale_reviews",
+      "dismissal_restrictions",
+      "require_code_owner_reviews",
+      "require_last_push_approval",
+      "required_approving_review_count"
+    ],
+    "PATCH /repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks": [
+      "checks",
+      "contexts",
+      "strict"
+    ],
+    "PATCH /repos/{owner}/{repo}/check-runs/{check_run_id}": [
+      "actions",
+      "completed_at",
+      "conclusion",
+      "details_url",
+      "external_id",
+      "name",
+      "output",
+      "started_at",
+      "status"
+    ],
+    "PATCH /repos/{owner}/{repo}/check-suites/preferences": [
+      "auto_trigger_checks"
+    ],
+    "PATCH /repos/{owner}/{repo}/code-quality/setup": [
+      "ai_findings_option",
+      "languages",
+      "runner_label",
+      "runner_type",
+      "state"
+    ],
     "PATCH /repos/{owner}/{repo}/code-scanning/ai-scan": [
       "pr_scan",
       "repository_scan"
@@ -235,6 +291,13 @@
       "runner_type",
       "state",
       "threat_model"
+    ],
+    "PATCH /repos/{owner}/{repo}/copilot/code-review/settings": [
+      "cross_repo_context_enabled",
+      "custom_instructions_enabled",
+      "mcp_enabled",
+      "review_effort",
+      "severity_filter"
     ],
     "PATCH /repos/{owner}/{repo}/dependabot/alerts/{alert_number}": [
       "agent_assignment",
@@ -264,6 +327,9 @@
       "enabled",
       "include_drafts",
       "max_open_pull_requests"
+    ],
+    "PATCH /repos/{owner}/{repo}/invitations/{invitation_id}": [
+      "permissions"
     ],
     "PATCH /repos/{owner}/{repo}/properties/values": [
       "properties"
@@ -310,6 +376,7 @@
     "PATCH /user/memberships/orgs/{org}": [
       "state"
     ],
+    "PATCH /user/repository_invitations/{invitation_id}": [],
     "PUT /organizations/{org}/actions/cache/retention-limit": [
       "max_cache_retention_days"
     ],
@@ -388,6 +455,20 @@
       "selected_repository_ids"
     ],
     "PUT /orgs/{org}/actions/variables/{name}/repositories/{repository_id}": [],
+    "PUT /orgs/{org}/agents/secrets/{secret_name}": [
+      "encrypted_value",
+      "key_id",
+      "selected_repository_ids",
+      "visibility"
+    ],
+    "PUT /orgs/{org}/agents/secrets/{secret_name}/repositories": [
+      "selected_repository_ids"
+    ],
+    "PUT /orgs/{org}/agents/secrets/{secret_name}/repositories/{repository_id}": [],
+    "PUT /orgs/{org}/agents/variables/{name}/repositories": [
+      "selected_repository_ids"
+    ],
+    "PUT /orgs/{org}/agents/variables/{name}/repositories/{repository_id}": [],
     "PUT /orgs/{org}/blocks/{username}": [],
     "PUT /orgs/{org}/code-security/configurations/{configuration_id}/defaults": [
       "default_for_new_repos"
@@ -406,6 +487,36 @@
       "selected_repository_ids"
     ],
     "PUT /orgs/{org}/codespaces/secrets/{secret_name}/repositories/{repository_id}": [],
+    "PUT /orgs/{org}/copilot-spaces/{space_number}": [
+      "base_role",
+      "description",
+      "general_instructions",
+      "name",
+      "resources_attributes"
+    ],
+    "PUT /orgs/{org}/copilot-spaces/{space_number}/collaborators/{actor_type}/{actor_identifier}": [
+      "role"
+    ],
+    "PUT /orgs/{org}/copilot-spaces/{space_number}/resources/{space_resource_id}": [
+      "metadata"
+    ],
+    "PUT /orgs/{org}/copilot/code-review/runner": [
+      "allow_repository_customization",
+      "runner_group_name",
+      "runner_labels",
+      "runner_type"
+    ],
+    "PUT /orgs/{org}/copilot/coding-agent/permissions": [
+      "enabled_repositories"
+    ],
+    "PUT /orgs/{org}/copilot/coding-agent/permissions/repositories": [
+      "selected_repository_ids"
+    ],
+    "PUT /orgs/{org}/copilot/coding-agent/permissions/repositories/{repository_id}": [],
+    "PUT /orgs/{org}/copilot/content_exclusion": [],
+    "PUT /orgs/{org}/copilot/policies/code-review": [
+      "state"
+    ],
     "PUT /orgs/{org}/dependabot/repository-access/default-level": [
       "default_level"
     ],
@@ -465,6 +576,16 @@
       "selected_repository_ids"
     ],
     "PUT /orgs/{org}/settings/immutable-releases/repositories/{repository_id}": [],
+    "PUT /orgs/{org}/teams/{team_slug}/copilot/customizations": [
+      "extraKnownMarketplaces",
+      "pluginAssignments"
+    ],
+    "PUT /orgs/{org}/teams/{team_slug}/memberships/{username}": [
+      "role"
+    ],
+    "PUT /orgs/{org}/teams/{team_slug}/repos/{owner}/{repo}": [
+      "permission"
+    ],
     "PUT /repos/{owner}/{repo}/actions/cache/retention-limit": [
       "max_cache_retention_days"
     ],
@@ -520,10 +641,42 @@
     ],
     "PUT /repos/{owner}/{repo}/actions/workflows/{workflow_id}/disable": [],
     "PUT /repos/{owner}/{repo}/actions/workflows/{workflow_id}/enable": [],
+    "PUT /repos/{owner}/{repo}/agents/secrets/{secret_name}": [
+      "encrypted_value",
+      "key_id"
+    ],
     "PUT /repos/{owner}/{repo}/automated-security-fixes": [],
+    "PUT /repos/{owner}/{repo}/branches/{branch}/protection": [
+      "allow_deletions",
+      "allow_force_pushes",
+      "allow_fork_syncing",
+      "block_creations",
+      "enforce_admins",
+      "lock_branch",
+      "required_conversation_resolution",
+      "required_linear_history",
+      "required_pull_request_reviews",
+      "required_status_checks",
+      "restrictions"
+    ],
+    "PUT /repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks/contexts": [
+      "contexts"
+    ],
+    "PUT /repos/{owner}/{repo}/branches/{branch}/protection/restrictions/apps": [
+      "apps"
+    ],
+    "PUT /repos/{owner}/{repo}/branches/{branch}/protection/restrictions/teams": [
+      "teams"
+    ],
+    "PUT /repos/{owner}/{repo}/branches/{branch}/protection/restrictions/users": [
+      "users"
+    ],
     "PUT /repos/{owner}/{repo}/codespaces/secrets/{secret_name}": [
       "encrypted_value",
       "key_id"
+    ],
+    "PUT /repos/{owner}/{repo}/collaborators/{username}": [
+      "permission"
     ],
     "PUT /repos/{owner}/{repo}/contents/{path}": [
       "author",
@@ -593,6 +746,7 @@
     ],
     "PUT /user/codespaces/secrets/{secret_name}/repositories/{repository_id}": [],
     "PUT /user/following/{username}": [],
+    "PUT /user/installations/{installation_id}/repositories/{repository_id}": [],
     "PUT /user/interaction-limits": [
       "expiry",
       "limit"
@@ -624,6 +778,10 @@
     "DELETE /orgs/{org}/actions/secrets/{secret_name}/repositories/{repository_id}",
     "DELETE /orgs/{org}/actions/variables/{name}",
     "DELETE /orgs/{org}/actions/variables/{name}/repositories/{repository_id}",
+    "DELETE /orgs/{org}/agents/secrets/{secret_name}",
+    "DELETE /orgs/{org}/agents/secrets/{secret_name}/repositories/{repository_id}",
+    "DELETE /orgs/{org}/agents/variables/{name}",
+    "DELETE /orgs/{org}/agents/variables/{name}/repositories/{repository_id}",
     "DELETE /orgs/{org}/attestations/digest/{subject_digest}",
     "DELETE /orgs/{org}/attestations/{attestation_id}",
     "DELETE /orgs/{org}/blocks/{username}",
@@ -632,6 +790,12 @@
     "DELETE /orgs/{org}/codespaces/access/selected_users",
     "DELETE /orgs/{org}/codespaces/secrets/{secret_name}",
     "DELETE /orgs/{org}/codespaces/secrets/{secret_name}/repositories/{repository_id}",
+    "DELETE /orgs/{org}/copilot-spaces/{space_number}",
+    "DELETE /orgs/{org}/copilot-spaces/{space_number}/collaborators/{actor_type}/{actor_identifier}",
+    "DELETE /orgs/{org}/copilot-spaces/{space_number}/resources/{space_resource_id}",
+    "DELETE /orgs/{org}/copilot/billing/selected_teams",
+    "DELETE /orgs/{org}/copilot/billing/selected_users",
+    "DELETE /orgs/{org}/copilot/coding-agent/permissions/repositories/{repository_id}",
     "DELETE /orgs/{org}/dependabot/secrets/{secret_name}",
     "DELETE /orgs/{org}/dependabot/secrets/{secret_name}/repositories/{repository_id}",
     "DELETE /orgs/{org}/hooks/{hook_id}",
@@ -647,6 +811,8 @@
     "DELETE /orgs/{org}/organization-roles/users/{username}",
     "DELETE /orgs/{org}/organization-roles/users/{username}/{role_id}",
     "DELETE /orgs/{org}/outside_collaborators/{username}",
+    "DELETE /orgs/{org}/packages/{package_type}/{package_name}",
+    "DELETE /orgs/{org}/packages/{package_type}/{package_name}/versions/{package_version_id}",
     "DELETE /orgs/{org}/private-registries/{secret_name}",
     "DELETE /orgs/{org}/properties/installations/values/{property_name}",
     "DELETE /orgs/{org}/properties/schema/{custom_property_name}",
@@ -656,6 +822,10 @@
     "DELETE /orgs/{org}/security-managers/teams/{team_slug}",
     "DELETE /orgs/{org}/settings/immutable-releases/repositories/{repository_id}",
     "DELETE /orgs/{org}/settings/network-configurations/{network_configuration_id}",
+    "DELETE /orgs/{org}/teams/{team_slug}",
+    "DELETE /orgs/{org}/teams/{team_slug}/copilot/customizations",
+    "DELETE /orgs/{org}/teams/{team_slug}/memberships/{username}",
+    "DELETE /orgs/{org}/teams/{team_slug}/repos/{owner}/{repo}",
     "DELETE /repos/{owner}/{repo}",
     "DELETE /repos/{owner}/{repo}/actions/artifacts/{artifact_id}",
     "DELETE /repos/{owner}/{repo}/actions/caches",
@@ -668,11 +838,24 @@
     "DELETE /repos/{owner}/{repo}/actions/runs/{run_id}/logs",
     "DELETE /repos/{owner}/{repo}/actions/secrets/{secret_name}",
     "DELETE /repos/{owner}/{repo}/actions/variables/{name}",
+    "DELETE /repos/{owner}/{repo}/agents/secrets/{secret_name}",
+    "DELETE /repos/{owner}/{repo}/agents/variables/{name}",
     "DELETE /repos/{owner}/{repo}/autolinks/{autolink_id}",
     "DELETE /repos/{owner}/{repo}/automated-security-fixes",
+    "DELETE /repos/{owner}/{repo}/branches/{branch}/protection",
+    "DELETE /repos/{owner}/{repo}/branches/{branch}/protection/enforce_admins",
+    "DELETE /repos/{owner}/{repo}/branches/{branch}/protection/required_pull_request_reviews",
+    "DELETE /repos/{owner}/{repo}/branches/{branch}/protection/required_signatures",
+    "DELETE /repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks",
+    "DELETE /repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks/contexts",
+    "DELETE /repos/{owner}/{repo}/branches/{branch}/protection/restrictions",
+    "DELETE /repos/{owner}/{repo}/branches/{branch}/protection/restrictions/apps",
+    "DELETE /repos/{owner}/{repo}/branches/{branch}/protection/restrictions/teams",
+    "DELETE /repos/{owner}/{repo}/branches/{branch}/protection/restrictions/users",
     "DELETE /repos/{owner}/{repo}/code-scanning/analyses/{analysis_id}",
     "DELETE /repos/{owner}/{repo}/code-scanning/codeql/databases/{language}",
     "DELETE /repos/{owner}/{repo}/codespaces/secrets/{secret_name}",
+    "DELETE /repos/{owner}/{repo}/collaborators/{username}",
     "DELETE /repos/{owner}/{repo}/contents/{path}",
     "DELETE /repos/{owner}/{repo}/dependabot/secrets/{secret_name}",
     "DELETE /repos/{owner}/{repo}/deployments/{deployment_id}",
@@ -685,6 +868,8 @@
     "DELETE /repos/{owner}/{repo}/immutable-releases",
     "DELETE /repos/{owner}/{repo}/interaction-limits",
     "DELETE /repos/{owner}/{repo}/interaction-limits/pulls/bypass-list",
+    "DELETE /repos/{owner}/{repo}/invitations/{invitation_id}",
+    "DELETE /repos/{owner}/{repo}/keys/{key_id}",
     "DELETE /repos/{owner}/{repo}/pages",
     "DELETE /repos/{owner}/{repo}/private-vulnerability-reporting",
     "DELETE /repos/{owner}/{repo}/rulesets/{ruleset_id}",
@@ -697,10 +882,14 @@
     "DELETE /user/emails",
     "DELETE /user/following/{username}",
     "DELETE /user/gpg_keys/{gpg_key_id}",
+    "DELETE /user/installations/{installation_id}/repositories/{repository_id}",
     "DELETE /user/interaction-limits",
     "DELETE /user/issue-fields/{issue_field_id}",
     "DELETE /user/issue-types/{issue_type_id}",
     "DELETE /user/keys/{key_id}",
+    "DELETE /user/packages/{package_type}/{package_name}",
+    "DELETE /user/packages/{package_type}/{package_name}/versions/{package_version_id}",
+    "DELETE /user/repository_invitations/{invitation_id}",
     "DELETE /user/social_accounts",
     "DELETE /user/ssh_signing_keys/{ssh_signing_key_id}",
     "PATCH /organizations/{org}/settings/billing/budgets/{budget_id}",
@@ -708,8 +897,10 @@
     "PATCH /orgs/{org}/actions/hosted-runners/{hosted_runner_id}",
     "PATCH /orgs/{org}/actions/runner-groups/{runner_group_id}",
     "PATCH /orgs/{org}/actions/variables/{name}",
+    "PATCH /orgs/{org}/agents/variables/{name}",
     "PATCH /orgs/{org}/code-scanning/ai-scan",
     "PATCH /orgs/{org}/code-security/configurations/{configuration_id}",
+    "PATCH /orgs/{org}/copilot/code-review/settings",
     "PATCH /orgs/{org}/dependabot/repository-access",
     "PATCH /orgs/{org}/hooks/{hook_id}",
     "PATCH /orgs/{org}/hooks/{hook_id}/config",
@@ -723,16 +914,25 @@
     "PATCH /orgs/{org}/secret-scanning/custom-patterns/{pattern_id}",
     "PATCH /orgs/{org}/secret-scanning/pattern-configurations",
     "PATCH /orgs/{org}/settings/network-configurations/{network_configuration_id}",
+    "PATCH /orgs/{org}/teams/{team_slug}",
     "PATCH /repos/{owner}/{repo}",
     "PATCH /repos/{owner}/{repo}/actions/variables/{name}",
+    "PATCH /repos/{owner}/{repo}/agents/variables/{name}",
+    "PATCH /repos/{owner}/{repo}/branches/{branch}/protection/required_pull_request_reviews",
+    "PATCH /repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks",
+    "PATCH /repos/{owner}/{repo}/check-runs/{check_run_id}",
+    "PATCH /repos/{owner}/{repo}/check-suites/preferences",
+    "PATCH /repos/{owner}/{repo}/code-quality/setup",
     "PATCH /repos/{owner}/{repo}/code-scanning/ai-scan",
     "PATCH /repos/{owner}/{repo}/code-scanning/alerts/{alert_number}",
     "PATCH /repos/{owner}/{repo}/code-scanning/default-setup",
+    "PATCH /repos/{owner}/{repo}/copilot/code-review/settings",
     "PATCH /repos/{owner}/{repo}/dependabot/alerts/{alert_number}",
     "PATCH /repos/{owner}/{repo}/environments/{environment_name}/variables/{name}",
     "PATCH /repos/{owner}/{repo}/hooks/{hook_id}",
     "PATCH /repos/{owner}/{repo}/hooks/{hook_id}/config",
     "PATCH /repos/{owner}/{repo}/interaction-limits/pulls/creation-cap",
+    "PATCH /repos/{owner}/{repo}/invitations/{invitation_id}",
     "PATCH /repos/{owner}/{repo}/properties/values",
     "PATCH /repos/{owner}/{repo}/secret-scanning/alerts/{alert_number}",
     "PATCH /repos/{owner}/{repo}/secret-scanning/custom-patterns/{pattern_id}",
@@ -741,6 +941,7 @@
     "PATCH /user/email/visibility",
     "PATCH /user/issue-fields/{issue_field_id}",
     "PATCH /user/memberships/orgs/{org}",
+    "PATCH /user/repository_invitations/{invitation_id}",
     "PUT /organizations/{org}/actions/cache/retention-limit",
     "PUT /organizations/{org}/actions/cache/storage-limit",
     "PUT /orgs/{org}/actions/oidc/customization/sub",
@@ -766,12 +967,26 @@
     "PUT /orgs/{org}/actions/secrets/{secret_name}/repositories/{repository_id}",
     "PUT /orgs/{org}/actions/variables/{name}/repositories",
     "PUT /orgs/{org}/actions/variables/{name}/repositories/{repository_id}",
+    "PUT /orgs/{org}/agents/secrets/{secret_name}",
+    "PUT /orgs/{org}/agents/secrets/{secret_name}/repositories",
+    "PUT /orgs/{org}/agents/secrets/{secret_name}/repositories/{repository_id}",
+    "PUT /orgs/{org}/agents/variables/{name}/repositories",
+    "PUT /orgs/{org}/agents/variables/{name}/repositories/{repository_id}",
     "PUT /orgs/{org}/blocks/{username}",
     "PUT /orgs/{org}/code-security/configurations/{configuration_id}/defaults",
     "PUT /orgs/{org}/codespaces/access",
     "PUT /orgs/{org}/codespaces/secrets/{secret_name}",
     "PUT /orgs/{org}/codespaces/secrets/{secret_name}/repositories",
     "PUT /orgs/{org}/codespaces/secrets/{secret_name}/repositories/{repository_id}",
+    "PUT /orgs/{org}/copilot-spaces/{space_number}",
+    "PUT /orgs/{org}/copilot-spaces/{space_number}/collaborators/{actor_type}/{actor_identifier}",
+    "PUT /orgs/{org}/copilot-spaces/{space_number}/resources/{space_resource_id}",
+    "PUT /orgs/{org}/copilot/code-review/runner",
+    "PUT /orgs/{org}/copilot/coding-agent/permissions",
+    "PUT /orgs/{org}/copilot/coding-agent/permissions/repositories",
+    "PUT /orgs/{org}/copilot/coding-agent/permissions/repositories/{repository_id}",
+    "PUT /orgs/{org}/copilot/content_exclusion",
+    "PUT /orgs/{org}/copilot/policies/code-review",
     "PUT /orgs/{org}/dependabot/repository-access/default-level",
     "PUT /orgs/{org}/dependabot/secrets/{secret_name}",
     "PUT /orgs/{org}/dependabot/secrets/{secret_name}/repositories",
@@ -789,6 +1004,9 @@
     "PUT /orgs/{org}/settings/immutable-releases",
     "PUT /orgs/{org}/settings/immutable-releases/repositories",
     "PUT /orgs/{org}/settings/immutable-releases/repositories/{repository_id}",
+    "PUT /orgs/{org}/teams/{team_slug}/copilot/customizations",
+    "PUT /orgs/{org}/teams/{team_slug}/memberships/{username}",
+    "PUT /orgs/{org}/teams/{team_slug}/repos/{owner}/{repo}",
     "PUT /repos/{owner}/{repo}/actions/cache/retention-limit",
     "PUT /repos/{owner}/{repo}/actions/cache/storage-limit",
     "PUT /repos/{owner}/{repo}/actions/oidc/customization/sub",
@@ -804,8 +1022,15 @@
     "PUT /repos/{owner}/{repo}/actions/secrets/{secret_name}",
     "PUT /repos/{owner}/{repo}/actions/workflows/{workflow_id}/disable",
     "PUT /repos/{owner}/{repo}/actions/workflows/{workflow_id}/enable",
+    "PUT /repos/{owner}/{repo}/agents/secrets/{secret_name}",
     "PUT /repos/{owner}/{repo}/automated-security-fixes",
+    "PUT /repos/{owner}/{repo}/branches/{branch}/protection",
+    "PUT /repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks/contexts",
+    "PUT /repos/{owner}/{repo}/branches/{branch}/protection/restrictions/apps",
+    "PUT /repos/{owner}/{repo}/branches/{branch}/protection/restrictions/teams",
+    "PUT /repos/{owner}/{repo}/branches/{branch}/protection/restrictions/users",
     "PUT /repos/{owner}/{repo}/codespaces/secrets/{secret_name}",
+    "PUT /repos/{owner}/{repo}/collaborators/{username}",
     "PUT /repos/{owner}/{repo}/contents/{path}",
     "PUT /repos/{owner}/{repo}/dependabot/runner-settings",
     "PUT /repos/{owner}/{repo}/dependabot/secrets/{secret_name}",
@@ -825,10 +1050,17 @@
     "PUT /user/codespaces/secrets/{secret_name}/repositories",
     "PUT /user/codespaces/secrets/{secret_name}/repositories/{repository_id}",
     "PUT /user/following/{username}",
+    "PUT /user/installations/{installation_id}/repositories/{repository_id}",
     "PUT /user/interaction-limits",
     "PUT /user/issue-types/{issue_type_id}"
   ],
   "fields": {
+    "/organizations/{org}/actions/cache/retention-limit": [
+      "max_cache_retention_days"
+    ],
+    "/organizations/{org}/actions/cache/storage-limit": [
+      "max_cache_size_gb"
+    ],
     "/organizations/{org}/settings/billing/budgets": [
       "budgets",
       "effective_budget",
@@ -905,6 +1137,10 @@
       "url",
       "web_commit_signoff_required"
     ],
+    "/orgs/{org}/actions/oidc/customization/properties/repo": [
+      "custom_property_name",
+      "inclusion_source"
+    ],
     "/orgs/{org}/actions/oidc/customization/sub": [
       "include_claim_keys",
       "use_immutable_subject"
@@ -929,6 +1165,11 @@
       "send_secrets_and_variables",
       "send_write_tokens_to_workflows"
     ],
+    "/orgs/{org}/actions/permissions/selected-actions": [
+      "github_owned_allowed",
+      "patterns_allowed",
+      "verified_allowed"
+    ],
     "/orgs/{org}/actions/permissions/self-hosted-runners": [
       "enabled_repositories",
       "selected_repositories_url"
@@ -937,6 +1178,14 @@
       "can_approve_pull_request_reviews",
       "default_workflow_permissions"
     ],
+    "/orgs/{org}/actions/policies": [
+      "policies",
+      "total_count"
+    ],
+    "/orgs/{org}/actions/runner-groups": [
+      "runner_groups",
+      "total_count"
+    ],
     "/orgs/{org}/actions/secrets": [
       "secrets",
       "total_count"
@@ -944,6 +1193,18 @@
     "/orgs/{org}/actions/variables": [
       "total_count",
       "variables"
+    ],
+    "/orgs/{org}/agents/secrets": [
+      "secrets",
+      "total_count"
+    ],
+    "/orgs/{org}/agents/variables": [
+      "total_count",
+      "variables"
+    ],
+    "/orgs/{org}/code-scanning/ai-scan": [
+      "pr_scan",
+      "repository_scan"
     ],
     "/orgs/{org}/code-security/configurations": [
       "advanced_security",
@@ -987,6 +1248,46 @@
       "secrets",
       "total_count"
     ],
+    "/orgs/{org}/copilot-spaces": [
+      "spaces"
+    ],
+    "/orgs/{org}/copilot-spaces/{space_number}/collaborators": [
+      "collaborators"
+    ],
+    "/orgs/{org}/copilot/billing": [
+      "cli",
+      "ide_chat",
+      "plan_type",
+      "platform_chat",
+      "public_code_suggestions",
+      "seat_breakdown",
+      "seat_management_setting"
+    ],
+    "/orgs/{org}/copilot/code-review/runner": [
+      "allow_repository_customization",
+      "configured_by",
+      "runner_group_name",
+      "runner_labels",
+      "runner_type"
+    ],
+    "/orgs/{org}/copilot/code-review/settings": [
+      "available_review_efforts",
+      "default_review_effort"
+    ],
+    "/orgs/{org}/copilot/coding-agent/permissions": [
+      "enabled_repositories",
+      "selected_repositories_url"
+    ],
+    "/orgs/{org}/copilot/policies/code-review": [
+      "configured_state",
+      "editable",
+      "effective_state",
+      "managed_by"
+    ],
+    "/orgs/{org}/dependabot/repository-access": [
+      "accessible_repositories",
+      "default_level"
+    ],
     "/orgs/{org}/dependabot/secrets": [
       "secrets",
       "total_count"
@@ -1009,6 +1310,11 @@
       "limit",
       "origin"
     ],
+    "/orgs/{org}/interaction-limits/pulls/creation-cap": [
+      "enabled",
+      "include_drafts",
+      "max_open_pull_requests"
+    ],
     "/orgs/{org}/organization-roles": [
       "roles",
       "total_count"
@@ -1016,6 +1322,10 @@
     "/orgs/{org}/private-registries": [
       "configurations",
       "total_count"
+    ],
+    "/orgs/{org}/properties/installations": [
+      "display_name",
+      "installation"
     ],
     "/orgs/{org}/properties/schema": [
       "allowed_values",
@@ -1029,6 +1339,27 @@
       "url",
       "value_type",
       "values_editable_by"
+    ],
+    "/orgs/{org}/rulesets": [
+      "_links",
+      "bypass_actors",
+      "conditions",
+      "created_at",
+      "current_user_can_bypass",
+      "enforcement",
+      "id",
+      "name",
+      "node_id",
+      "rules",
+      "source",
+      "source_type",
+      "target",
+      "updated_at"
+    ],
+    "/orgs/{org}/secret-scanning/pattern-configurations": [
+      "custom_pattern_overrides",
+      "pattern_config_version",
+      "provider_pattern_overrides"
     ],
     "/orgs/{org}/settings/immutable-releases": [
       "enforced_repositories",
@@ -1151,6 +1482,12 @@
       "watchers_count",
       "web_commit_signoff_required"
     ],
+    "/repos/{owner}/{repo}/actions/cache/retention-limit": [
+      "max_cache_retention_days"
+    ],
+    "/repos/{owner}/{repo}/actions/cache/storage-limit": [
+      "max_cache_size_gb"
+    ],
     "/repos/{owner}/{repo}/actions/oidc/customization/sub": [
       "include_claim_keys",
       "sub_claim_prefix",
@@ -1188,6 +1525,10 @@
       "can_approve_pull_request_reviews",
       "default_workflow_permissions"
     ],
+    "/repos/{owner}/{repo}/actions/policies": [
+      "policies",
+      "total_count"
+    ],
     "/repos/{owner}/{repo}/actions/runners": [
       "runners",
       "total_count"
@@ -1197,6 +1538,14 @@
       "total_count"
     ],
     "/repos/{owner}/{repo}/actions/variables": [
+      "total_count",
+      "variables"
+    ],
+    "/repos/{owner}/{repo}/agents/secrets": [
+      "secrets",
+      "total_count"
+    ],
+    "/repos/{owner}/{repo}/agents/variables": [
       "total_count",
       "variables"
     ],
@@ -1229,6 +1578,19 @@
       "restrictions",
       "url"
     ],
+    "/repos/{owner}/{repo}/code-quality/setup": [
+      "ai_findings_option",
+      "languages",
+      "runner_label",
+      "runner_type",
+      "schedule",
+      "state",
+      "updated_at"
+    ],
+    "/repos/{owner}/{repo}/code-scanning/ai-scan": [
+      "pr_scan",
+      "repository_scan"
+    ],
     "/repos/{owner}/{repo}/code-scanning/default-setup": [
       "languages",
       "query_suite",
@@ -1239,9 +1601,36 @@
       "threat_model",
       "updated_at"
     ],
+    "/repos/{owner}/{repo}/code-security-configuration": [
+      "configuration",
+      "status"
+    ],
     "/repos/{owner}/{repo}/codespaces/secrets": [
       "secrets",
       "total_count"
+    ],
+    "/repos/{owner}/{repo}/copilot/cloud-agent/configuration": [
+      "custom_allowlist",
+      "enabled_tools",
+      "is_automations_enabled",
+      "is_firewall_enabled",
+      "is_firewall_recommended_allowlist_enabled",
+      "mcp_configuration",
+      "require_actions_workflow_approval",
+      "require_write_access_for_automation_triggers"
+    ],
+    "/repos/{owner}/{repo}/copilot/code-review/settings": [
+      "available_review_efforts",
+      "cross_repo_context_enabled",
+      "custom_instructions_enabled",
+      "mcp_enabled",
+      "review_effort",
+      "severity_filter"
+    ],
+    "/repos/{owner}/{repo}/dependabot/runner-settings": [
+      "runner_group",
+      "runner_labels",
+      "runner_type"
     ],
     "/repos/{owner}/{repo}/dependabot/secrets": [
       "secrets",
@@ -1249,6 +1638,10 @@
     ],
     "/repos/{owner}/{repo}/environments": [
       "environments",
+      "total_count"
+    ],
+    "/repos/{owner}/{repo}/environments/{environment_name}/secrets": [
+      "secrets",
       "total_count"
     ],
     "/repos/{owner}/{repo}/environments/{environment_name}/variables": [
@@ -1278,6 +1671,11 @@
       "expires_at",
       "limit",
       "origin"
+    ],
+    "/repos/{owner}/{repo}/interaction-limits/pulls/creation-cap": [
+      "enabled",
+      "include_drafts",
+      "max_open_pull_requests"
     ],
     "/repos/{owner}/{repo}/pages": [
       "build_type",
@@ -1332,6 +1730,9 @@
       "target",
       "updated_at"
     ],
+    "/repos/{owner}/{repo}/topics": [
+      "names"
+    ],
     "/user": [
       "avatar_url",
       "bio",
@@ -1377,6 +1778,10 @@
       "url",
       "user_view_type"
     ],
+    "/user/codespaces/secrets": [
+      "secrets",
+      "total_count"
+    ],
     "/user/emails": [
       "email",
       "primary",
@@ -1387,6 +1792,12 @@
       "expires_at",
       "limit",
       "origin"
+    ],
+    "/users/{username}/copilot-spaces": [
+      "spaces"
+    ],
+    "/users/{username}/copilot-spaces/{space_number}/collaborators": [
+      "collaborators"
     ]
   }
 }

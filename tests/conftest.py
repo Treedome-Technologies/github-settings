@@ -25,6 +25,7 @@ import github_settings.policy as policy
 REAL_URLOPEN = urllib.request.urlopen
 REAL_REPORT_PATH = cli.REPORT_PATH
 REAL_GET_TOKEN = cli.get_token
+SRC = Path(__file__).parent.parent / "src"
 TOKEN = "ghp_SENTINELtoken0123456789abcdefABCDEF"  # noqa: S105 (a fake)
 
 
@@ -73,6 +74,7 @@ class Harness:
         self.reports: list[str] = []  # paths main asked to write the report to
         self.fakes: dict[str, FakeGitHub] = {}
         self.writes: list[bool] = []  # the writes flag of each make_api call
+        self.api_ready = False  # test_req_api: snapshots moved to tmp, baselined
 
     def run(
         self,
@@ -168,6 +170,80 @@ class Harness:
         self.mp.setattr(io, "open", io_opener)
         self.mp.setattr(os, "open", os_opener)
         return files
+
+    def confine_writes(self) -> None:
+        """From now on, opening a file for writing outside tmp fails."""
+        tmp = self.tmp.resolve()
+        real_open, real_io_open, real_os_open = builtins.open, io.open, os.open
+
+        def check(file: Any, writing: bool) -> None:
+            if writing and isinstance(file, str | bytes | os.PathLike):
+                path = Path(os.fsdecode(file)).resolve()
+                if not path.is_relative_to(tmp) and path != Path(os.devnull):
+                    raise PermissionError(f"test refuses a write to {path}")
+
+        def opener(file: Any, mode: str = "r", *args: Any, **kw: Any) -> Any:
+            check(file, any(c in mode for c in "wax+"))
+            return real_open(file, mode, *args, **kw)
+
+        def io_opener(file: Any, mode: str = "r", *args: Any, **kw: Any) -> Any:
+            check(file, any(c in mode for c in "wax+"))
+            return real_io_open(file, mode, *args, **kw)
+
+        def os_opener(path: Any, flags: int, *args: Any, **kw: Any) -> int:
+            check(
+                path, bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND))
+            )
+            return real_os_open(path, flags, *args, **kw)
+
+        self.mp.setattr(builtins, "open", opener)
+        self.mp.setattr(io, "open", io_opener)
+        self.mp.setattr(os, "open", os_opener)
+
+    def overlay_src(self) -> Path:
+        """From now on, files the run writes under src/ go to a twin in tmp, and
+        reads of them come from the twin once it exists; returns the twin root."""
+        src = SRC.resolve()
+        over = self.tmp / "src-overlay"
+        real_open, real_io_open, real_os_open = builtins.open, io.open, os.open
+        real_replace, real_rename = os.replace, os.rename
+
+        def mapped(file: Any, writing: bool) -> Any:
+            if not isinstance(file, str | bytes | os.PathLike):
+                return file
+            path = Path(os.fsdecode(file)).resolve()
+            if not path.is_relative_to(src):
+                return file
+            twin = over / path.relative_to(src)
+            if writing:
+                twin.parent.mkdir(parents=True, exist_ok=True)
+                return str(twin)
+            return str(twin) if twin.exists() else file
+
+        def opener(file: Any, mode: str = "r", *args: Any, **kw: Any) -> Any:
+            writing = any(c in mode for c in "wax+")
+            return real_open(mapped(file, writing), mode, *args, **kw)
+
+        def io_opener(file: Any, mode: str = "r", *args: Any, **kw: Any) -> Any:
+            writing = any(c in mode for c in "wax+")
+            return real_io_open(mapped(file, writing), mode, *args, **kw)
+
+        def os_opener(path: Any, flags: int, *args: Any, **kw: Any) -> int:
+            writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND))
+            return real_os_open(mapped(path, writing), flags, *args, **kw)
+
+        def replace(a: Any, b: Any, *args: Any, **kw: Any) -> None:
+            real_replace(mapped(a, False), mapped(b, True), *args, **kw)
+
+        def rename(a: Any, b: Any, *args: Any, **kw: Any) -> None:
+            real_rename(mapped(a, False), mapped(b, True), *args, **kw)
+
+        self.mp.setattr(builtins, "open", opener)
+        self.mp.setattr(io, "open", io_opener)
+        self.mp.setattr(os, "open", os_opener)
+        self.mp.setattr(os, "replace", replace)
+        self.mp.setattr(os, "rename", rename)
+        return over
 
     def wire(self, pick: Callable[[str], FakeGitHub]) -> Shim:
         """Puts the real make_api on the wire to fakes, via urlopen."""

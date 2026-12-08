@@ -101,7 +101,7 @@ def run(argv: list[str], answers: dict[str, Any], errors: dict[str, int]) -> int
 def test_whole_run_covers_every_owner_and_repo_kind(
     argv: list[str], caplog: pytest.LogCaptureFixture
 ) -> None:
-    """REQ-001, REQ-002, REQ-010: both modes cover account, org and repos."""
+    """REQ-001, REQ-002, REQ-012: both modes cover account, org and repos."""
     caplog.set_level(logging.INFO)
     assert run(argv, base_answers(), {}) == 1
     text = caplog.text
@@ -121,7 +121,7 @@ def test_whole_run_covers_every_owner_and_repo_kind(
 def test_api_errors_are_logged_and_the_run_goes_on(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """REQ-015, REQ-002: a failing call fails its line, not the run."""
+    """REQ-020, REQ-002: a failing call fails its line, not the run."""
     errors = {
         "/repos/me/pub/rulesets": 500,
         "/orgs/org/actions": 403,
@@ -136,16 +136,22 @@ def test_api_errors_are_logged_and_the_run_goes_on(
 def test_existing_things_are_found_and_updated(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """REQ-014: existing rulesets, configurations and files are read."""
+    """REQ-016: existing rulesets, configurations and files are read."""
     caplog.set_level(logging.INFO)
     answers = base_answers()
     workflow = "uses: actions/checkout@v4\n"
     answers.update(
         {
             "/orgs/org": {"default_repository_branch": "main"},
-            "/orgs/org/code-security/configurations": [
-                {"name": "GitHub recommended", "id": 1}
+            "/orgs/org/code-security/configurations?per_page=100": [
+                {"name": "GitHub recommended", "id": 2},
+                {"name": "Baseline", "id": 1},
             ],
+            "/repos/org/r": repo("org/r", id=9),
+            "/repos/org/p/code-security-configuration": {
+                "status": "attached",
+                "configuration": {"name": "Baseline"},
+            },
             "/repos/me/pub/rulesets": [
                 {"name": "default-branch", "id": 5},
                 {"name": "tags", "id": 6},
@@ -188,13 +194,22 @@ def test_existing_things_are_found_and_updated(
     assert ("PUT", "/repos/me/pub/rulesets/5") in rulesets
     assert ("PUT", "/repos/me/pub/rulesets/6") in rulesets
     assert not any(m == "POST" for m, _ in rulesets)
-    assert ("PUT", "/orgs/org/code-security/configurations/1/defaults") in fake.calls
+    # The existing configuration is updated in place, made the default, and
+    # attached to the org repo that lacks it (REQ-017, REQ-018); the one that
+    # has it isn't attached again.
+    configs = "/orgs/org/code-security/configurations"
+    assert ("PATCH", f"{configs}/1") in fake.calls
+    assert ("PUT", f"{configs}/1/defaults") in fake.calls
+    assert not any(m == "POST" and p == configs for m, p in fake.calls)
+    attach = fake.bodies[fake.calls.index(("POST", f"{configs}/1/attach"))]
+    assert fake.calls.count(("POST", f"{configs}/1/attach")) == 1
+    assert attach == {"scope": "selected", "selected_repository_ids": [9]}
     assert "rulesets requesting Copilot code review" in caplog.text
     assert "enabled: want True, have False" in caplog.text
 
 
 def test_apply_one_repo_touches_nothing_else() -> None:
-    """REQ-012: --apply OWNER/REPO covers only that repo."""
+    """REQ-014: --apply OWNER/REPO covers only that repo."""
     answers = base_answers()
     fake = FakeGitHub(answers, {})
     with (
@@ -210,5 +225,5 @@ def test_apply_one_repo_touches_nothing_else() -> None:
 
 
 def test_report_path_is_in_the_current_directory() -> None:
-    """REQ-037: the report is report.html in the current directory."""
+    """REQ-036: the report is report.html in the current directory."""
     assert cli.REPORT_PATH == "report.html"

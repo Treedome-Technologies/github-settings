@@ -5,11 +5,15 @@ Keywords: **SHALL** (mandatory), **SHALL NOT** (prohibited), **SHOULD** / **SHOU
 Each row holds one requirement with one keyword, so it can be tested on its own. Keep two in one row only when they're directly related and splitting them would add nothing, such as a SHALL and the SHALL NOT that closes its loophole. IDs run in reading order. Until the first release, renumber them to keep that order and update every citation; from the first release on they're permanent: never reuse or renumber them, and mark a dropped requirement "Removed" instead of deleting its row.
 
 ## 1. Scope
-- **Purpose:** keep every GitHub setting of one account, the orgs it administers, and their repos at a known secure value, and show what no API can read.
+- **Purpose:** keep every GitHub setting of one account, the orgs it administers, and their repos at a known secure value.
 - **Users:** the account owner, at a terminal; a daily workflow that checks, read-only unless the policy allows it to apply.
-- **Policy:** the TOML file holding every wanted value and allowlist: the file given with `--policy PATH`, else `policy.toml` in the current directory. The repo ships `policy.example.toml` with generic values.
-- **Full run:** a run without `--ci`, `--apply OWNER/REPO`, `--check-api` or `--update-api-snapshot`.
-- **Out of scope:** changing visibility, archiving, renaming, transferring or deleting anything; unattended changes unless the policy allows them; settings GitHub Free doesn't offer.
+- **Policy:** the TOML file holding every wanted value and allowlist: the file given with `--policy PATH`, else `policy.toml` in the current directory.
+- **Example policy:** the policy the repo ships with generic values (`policy.example.toml`).
+- **Settings inventory:** the list of every setting, with what the tool does with it and the plan it needs (`SETTINGS.md`).
+- **Runs:** a *check run* changes nothing (the default). An *apply run* changes what differs from the policy: everywhere (`--apply`), or in a *single-repo apply run* only one repo (`--apply OWNER/REPO`). The *daily check* runs in a workflow with app tokens (`--ci`). The *API check* compares GitHub's published API descriptions with what the tool knows of them (`--check-api`), and the *API update* records them anew (`--update-api-snapshot`).
+- **Full run:** a check or apply run over everything: not the daily check, a single-repo apply run, the API check or the API update.
+- **Preferences:** settings that don't affect security or privacy. A setting that controls who can see something is a security or privacy setting; what the owner chooses to publish is a preference. The settings inventory marks each one.
+- **Out of scope:** changing visibility, archiving, renaming, transferring or deleting anything; unattended changes unless the policy allows them; settings that neither GitHub's REST nor its GraphQL API can read (settings inventory → Not readable by any API).
 
 ## 2. Functional requirements
 
@@ -18,86 +22,83 @@ Each row holds one requirement with one keyword, so it can be tested on its own.
 
 | ID | Requirement | Notes |
 |---|---|---|
-| REQ-001 | In a full run, the tool SHALL check the token user's account, every org that user administers, and every repo either one owns. | |
-| REQ-002 | After accepting its arguments, the tool SHALL exit 0 when no line fails, and 1 otherwise. | A check that errors fails; a skipped check doesn't |
-| REQ-003 | In a run without `--ci`, `--check-api` or `--update-api-snapshot`, the tool SHALL print each SETTINGS.md setting exactly once for each account, org and repo it covers that the setting applies to. | Under Managed, Reported, By hand or Preferences |
-| REQ-004 | In a full run, the tool SHALL check every setting GitHub Free offers the account, its orgs and their repos, and SHALL list each one no API can read as a by-hand check. | SETTINGS.md is the inventory; REQ-024 and REQ-025 catch settings GitHub adds |
-| REQ-005 | The tool SHALL treat every repo alike, except where the policy gives a setting different values for public and private repos, for account and org repos, or for a named repo. | Forks and templates included |
-| REQ-006 | For each list setting (people, keys, secrets, variables, apps, packages, gists), the tool SHALL fail every entry the policy doesn't allow. | |
-| REQ-007 | Every wanted value SHALL come from the policy. | |
-| REQ-008 | When the policy says to skip forks, or archived repos, the tool SHALL leave those repos out of the run, printing one line naming each. | `skip_forks`, `skip_archived` |
-| REQ-009 | The tool SHALL NOT try to change an archived repo. | GitHub refuses; it's still checked unless skipped |
+| REQ-001 | In a full run, the tool SHALL check every setting GitHub's APIs can read, whatever the owner's plan, of the token user's account, every org that user administers, and every repo either one owns. | The settings inventory (`SETTINGS.md`) lists what GitHub's REST and GraphQL APIs can read; REQ-025 and REQ-026 catch settings GitHub adds |
+| REQ-002 | After accepting its arguments, the tool SHALL exit with a success status when no check fails, and with a failure status otherwise. | Exit status 0 and 1. A check that errors fails; a skipped check doesn't |
+| REQ-003 | In every run except the daily check, the API check and the API update, the tool SHALL print each setting the settings inventory lists as checked exactly once for each account, org and repo it covers that the setting applies to, except those REQ-006 leaves out. | Runs without `--ci`, `--check-api` or `--update-api-snapshot`. Under Managed, Reported or Preferences |
+| REQ-004 | When GitHub refuses to read or change a setting in a way known to mean the owner's plan lacks it, or answers in a way that shows the plan lacks it, the tool SHALL print a skip line naming the setting and the plan it needs, and SHALL NOT fail it. | A refusal counts only when its status and message match, exactly, one the tool lists for that endpoint as a plan limit (`PLAN_LIMITS`); GitHub answers plan limits with 402, 403, 404 or 405 depending on the endpoint, and a bare 404 counts only where GitHub answers a plan limit that way. Any other refusal fails (REQ-002). Answers that show the plan: an org on GitHub Free or Team (`plan.name` "free" or "team") for members viewing dependency insights, which needs Enterprise Cloud; an org whose Copilot seat management is "unconfigured" (`seat_management_setting`) for the Copilot policies, which need Copilot Business. GitHub still answers these two with values, but their settings pages don't exist on those plans. Copilot's `plan_type` reads "business" even with no subscription, so it can't tell (probe, 2026-12-07). Any other plan name is checked |
+| REQ-005 | The settings inventory SHOULD list each setting no API can read in a section of its own, and the tool SHALL NOT print it. | |
+| REQ-006 | When the policy turns preference checks off, the tool SHALL leave out every Preferences setting, printing one line per account, org and repo saying so. | `check_preferences = false`. Security and privacy settings are always checked |
+| REQ-007 | The tool SHALL treat every repo alike, except where the policy gives a setting different values for public and private repos, for account and org repos, or for a named repo. | Forks and templates included |
+| REQ-008 | For each list setting (people, keys, secrets, variables, apps, packages, gists), the tool SHALL fail every entry the policy doesn't allow. | |
+| REQ-009 | The tool SHALL take the value it wants for each GitHub setting, and each allowlist, from the policy, never from its own code. | The code keeps only facts about GitHub (architecture.md → Code or policy) |
+| REQ-010 | When the policy says to skip forks, or archived repos, the tool SHALL leave those repos out of the run, printing one line naming each. | `skip_forks`, `skip_archived` |
+| REQ-011 | The tool SHALL NOT try to change an archived repo. | GitHub refuses; it's still checked unless skipped |
 
 ### 2.2 Check and apply
 *As the owner, I want to check by default and change only on request, so that a run is safe to start.*
 
 | ID | Requirement | Notes |
 |---|---|---|
-| REQ-010 | Without `--apply`, the tool SHALL NOT change anything. | |
-| REQ-011 | With `--apply`, the tool SHALL change every setting an API can change that differs from the policy, in every account, org and repo the run covers. | |
-| REQ-012 | With `--apply OWNER/REPO`, the tool SHALL change only that repo. | |
-| REQ-013 | When `--apply` is given a value, the tool SHALL refuse to start unless that value is a valid `OWNER/REPO` name. | Bare `--apply` takes no value (REQ-011) |
-| REQ-014 | `--apply` SHALL update a repo's existing ruleset of the same name instead of creating another. | |
-| REQ-015 | When a GitHub request fails (an HTTP error, a network error or timeout, or an answer that isn't JSON), the tool SHALL fail only that check or step and carry on with the rest. | |
-| REQ-016 | The tool SHALL read a setting through GraphQL only when GitHub's published REST API description has no way to read it. | Checked against the API snapshot |
-| REQ-017 | The tool SHALL change a setting through GraphQL only when GitHub's published REST API description has no way to change it. | Checked against the API snapshot |
+| REQ-012 | Except in an apply run, the tool SHALL NOT change anything. | Without `--apply`: no REST writes and no GraphQL mutations |
+| REQ-013 | In an apply run over everything, the tool SHALL change every setting an API can change that differs from the policy, in every account, org and repo the run covers. | `--apply` with no value |
+| REQ-014 | In a single-repo apply run, the tool SHALL change only that repo. | `--apply OWNER/REPO` |
+| REQ-015 | When asked to apply to a single repo, the tool SHALL refuse to start unless the repo is given as a valid owner and repo name. | `--apply OWNER/REPO`; bare `--apply` takes no value (REQ-013) |
+| REQ-016 | In an apply run, the tool SHALL update a repo's existing ruleset of the same name instead of creating another. | |
+| REQ-017 | For each org, an apply run SHALL create the code security configuration the policy names when the org lacks it, and SHALL change each of its fields that differs from the policy. | GitHub's global policy instead of per-repo settings. Malware alerts have no API field: turn them on by hand once after the tool creates the configuration |
+| REQ-018 | An apply run SHALL keep that configuration enforced, the org's default for new repos, and attached to every org repo the run covers that isn't archived. | Attaching to a private repo on GitHub Free is refused as "Not purchased", a plan skip (REQ-004); a check run skips that repo the same way when the org's plan is Free and the configuration has paid features |
+| REQ-019 | The tool SHALL check an org repo's security settings that the code security configuration sets through that configuration and its attachment, and SHALL NOT change them on the repo itself. | Personal repos have no configurations and keep their own settings |
+| REQ-020 | When a request to GitHub fails, the tool SHALL fail only that check or step and carry on with the rest. | An HTTP error, a network error or timeout, or an answer that isn't JSON |
 
 ### 2.3 Daily check
 *As the owner, I want drift found without remembering to run anything, so that a new or changed repo can't go unnoticed for long.*
 
 | ID | Requirement | Notes |
 |---|---|---|
-| REQ-018 | With `--ci`, the tool SHALL check every owner and repo its app tokens can reach. | |
-| REQ-019 | The tool SHALL refuse to start with `--ci` and `--apply` together unless the policy sets `allow_ci_apply` to true. | Not recommended: the CI then holds a credential that can change, and delete, every repo it reaches (README → Security) |
-| REQ-020 | With `--ci` and `--apply`, the tool SHALL print a warning first that the run holds a write-capable credential. | |
-| REQ-021 | With `--ci`, the tool SHALL refuse to start unless `GITHUB_SETTINGS_TOKENS` has at least one `OWNER TOKEN` line and no other non-blank lines. | |
-| REQ-022 | With `--ci`, the tool SHALL print skip lines naming the checks its app tokens can't read. | |
-| REQ-023 | With `--ci`, the tool SHALL add each owner's and repo's pass, fail, by-hand and skip counts, and every failed line with its details, to the run's summary page. | |
+| REQ-021 | In the daily check, the tool SHALL check every owner and repo its app tokens can reach, printing a skip line for each check they can't read. | `--ci` |
+| REQ-022 | The tool SHALL NOT apply in the daily check unless the policy allows it, and SHALL print a warning first when it does. | `--ci --apply` needs `allow_ci_apply = true`; the warning says the run holds a write-capable credential. Not recommended: the CI then holds a credential that can change, and delete, every repo it reaches (README → Security) |
+| REQ-023 | In the daily check, the tool SHALL refuse to start unless its list of app tokens names at least one owner with its token, and holds nothing else. | `GITHUB_SETTINGS_TOKENS`: one `OWNER TOKEN` per line; blank lines are allowed |
+| REQ-024 | In the daily check, the tool SHALL add each owner's and repo's pass, fail and skip counts, and every failed line with its details, to the run's summary page. | The GitHub Actions job summary |
 
 ### 2.4 GitHub changes
 *As the owner, I want to hear when GitHub adds or changes a setting, so that the checks don't fall behind.*
 
-Watched: the answer fields of the `API_READS` endpoints, and the PUT, PATCH and DELETE endpoints under `WATCHED_PREFIXES` in `WATCHED_CATEGORIES` (constants in the code, not the policy).
-
 | ID | Requirement | Notes |
 |---|---|---|
-| REQ-024 | The tool SHALL fail any field in an answer from a watched endpoint that is neither in the API snapshot nor in `API_EXTRA_FIELDS`. | The snapshot is built from GitHub's published REST API description |
-| REQ-025 | The daily check SHALL fail when GitHub's published REST API description differs from the API snapshot in any watched endpoint, answer field or request-body field. | The request-body fields are the top-level keys each watched PUT and PATCH endpoint accepts |
-| REQ-026 | The tool SHALL rebuild the API snapshot from GitHub's published REST API description on request. | |
+| REQ-025 | The tool SHALL fail any field it doesn't know in GitHub's answer to a watched read. | Watched reads are the `API_READS` endpoints; known fields are those in the REST snapshot, built from GitHub's published REST API description, or in `API_EXTRA_FIELDS` |
+| REQ-026 | The daily check SHALL fail when GitHub's published description of its REST or GraphQL API differs from what the tool knows of it in anything the tool watches. | Compared with the REST and GraphQL snapshots; what's watched is in architecture.md → Design decisions → Snapshots |
+| REQ-027 | On request, the tool SHALL update what it knows of GitHub's REST and GraphQL APIs from GitHub's published descriptions. | The API update (`--update-api-snapshot`) rebuilds both snapshots |
 
 ### 2.5 Policy
 *As the owner, I want my values in one plain file that the tool checks strictly, so that nothing takes effect that I haven't seen.*
 
 | ID | Requirement | Notes |
 |---|---|---|
-| REQ-027 | Every run but `--check-api` and `--update-api-snapshot` SHALL refuse to start, naming each offending key, when the policy is missing or isn't valid TOML, lacks a key the tool uses, has a key it doesn't use, or has a value of the wrong type. | A new setting needs its key added from the example before the next run |
-| REQ-028 | `policy.example.toml` SHALL hold every key the tool uses, and pass REQ-027. | |
-| REQ-029 | `policy.example.toml` SHALL leave every allowlist empty except for the `{owner}` and `{me}` placeholders, leave every per-repo override empty, skip neither forks nor archived repos, and leave `allow_ci_apply` false. | Nothing of the owner's is published; the placeholders stand for the repo's owner and the tool's user (e.g. `{owner}/*` allows that account's own actions) |
+| REQ-028 | Every run except the API check and the API update SHALL refuse to start, naming each offending entry, when the policy is missing or can't be read, lacks an entry the tool uses, has an entry it doesn't use, or has a value of the wrong type. | Not valid TOML can't be read. A new setting needs its key added from the example before the next run |
+| REQ-029 | The example policy SHALL hold every entry the tool uses, and pass REQ-028. | `policy.example.toml` |
+| REQ-030 | The example policy SHOULD leave every allowlist empty except for the placeholders for the repo's owner and the tool's user, leave every per-repo override empty, skip neither forks nor archived repos, keep applying in the daily check off, and keep preference checks on. | `{owner}` and `{me}` (e.g. `{owner}/*` allows that account's own actions); `allow_ci_apply = false`, `check_preferences = true`. Nothing of the owner's is published |
 
 ## 3. Non-functional requirements
 
 ### 3.1 Security
 | ID | Requirement | Notes |
 |---|---|---|
-| REQ-030 | The tool SHALL send tokens only to `https://api.github.com`, including after a redirect. | |
-| REQ-031 | Outside `--ci`, the tool SHALL take a token only from a hidden terminal prompt. | |
-| REQ-032 | Outside `--ci`, a run that needs a token SHALL refuse to start unless standard input is a terminal. | |
-| REQ-033 | The tool SHALL NOT log any token. | |
-| REQ-034 | The tool SHALL NOT write any token to disk. | |
-| REQ-035 | The tool SHALL NOT change any repo's visibility or archive state, and SHALL NOT rename, transfer or delete anything. | Done by hand only. Turning a setting off with a DELETE request (e.g. Dependabot security updates) isn't deleting anything. Enforced by refusing: `private`, `visibility` and `archived` in any request body or GraphQL variables; `name` in a repo's PATCH body; in `updateRepository`, any input but the repo's ID and the settings REQ-017 allows; any GraphQL document but the tool's own; a DELETE of a repo or org itself (including through `/repositories/{id}` and `/organizations/{id}`); a transfer (`POST /repos/{owner}/{repo}/transfer`); and any method but GET, POST, PUT, PATCH and DELETE |
-| REQ-036 | The report and the run summary SHALL show text from GitHub literally, never as HTML, Markdown or script. | Text from GitHub can come from other people; as markup it could run script or fake a pass |
+| REQ-031 | The tool SHALL send tokens only to GitHub's API, including after a redirect. | `https://api.github.com` |
+| REQ-032 | Outside the daily check, the tool SHALL take a token only from a hidden prompt, and SHALL refuse to start a run that needs one unless it's run at a terminal. | Standard input must be a terminal |
+| REQ-033 | The tool SHALL NOT log any token or write one to disk. | |
+| REQ-034 | The tool SHALL NOT send any request that changes a repo's visibility or archives it. | No request body with a top-level `private`, `visibility` or `archived` key. Visibility is changed by hand only |
+| REQ-035 | The report and the run summary SHALL show text from GitHub literally, never as HTML, Markdown or script. | Text from GitHub can come from other people; as markup it could run script or fake a pass |
 
 ### 3.2 Privacy
 | ID | Requirement | Notes |
 |---|---|---|
-| REQ-037 | The tool SHALL write the report only to `report.html` in the current directory, and SHALL NOT send it anywhere. | Gitignored |
-| REQ-038 | With `--ci`, the tool SHALL refuse to start unless it confirms that the repo running it (`GITHUB_REPOSITORY`) isn't public. | Fails closed: a public repo's run logs and the report artifact are public |
+| REQ-036 | The tool SHALL write the report only to the current directory, and SHALL NOT send it anywhere. | `report.html`, gitignored |
+| REQ-037 | In the daily check, the tool SHALL refuse to start unless it confirms that the repo running it isn't public. | `GITHUB_REPOSITORY`. Fails closed: a public repo's run logs and the report artifact are public |
 
 ### 3.3 Logging
 None. Output is the checklist itself, through the `github_settings` logger.
 
 ### 3.4 Reliability
-None beyond REQ-014 and REQ-015.
+None beyond REQ-016 and REQ-020.
 
 ### 3.5 Performance
 None. A run takes a few minutes of API calls.

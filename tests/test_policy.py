@@ -14,7 +14,7 @@ from conftest import Harness
 from fakegh import ME, ORG, FakeGitHub, repo
 from wanted import TEST_POLICY
 
-from github_settings import account, cli, github, orgs, policy, repos
+from github_settings import cli, github, policy
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = tomllib.loads(policy.EXAMPLE_PATH.read_text(encoding="utf-8"))
@@ -28,7 +28,7 @@ def write(tmp_path: Path, text: str) -> Path:
 
 
 def test_example_and_owner_policies_are_valid() -> None:
-    """REQ-028: the example passes its own check, and so does the owner's file."""
+    """REQ-029: the example passes its own check, and so does the owner's file."""
     assert policy.validate(EXAMPLE, EXAMPLE) == []
     cli.load_policy(str(policy.EXAMPLE_PATH))
     if (ROOT / "policy.toml").exists():  # the owner's own, where there is one
@@ -36,7 +36,7 @@ def test_example_and_owner_policies_are_valid() -> None:
 
 
 def test_example_is_generic() -> None:
-    """REQ-029: empty allowlists and overrides, nothing skipped, no CI apply."""
+    """REQ-030: empty allowlists and overrides, nothing skipped, no CI apply."""
     assert EXAMPLE["allow_ci_apply"] is False
     assert EXAMPLE["skip_forks"] is EXAMPLE["skip_archived"] is False
     assert EXAMPLE["repos"] == {}
@@ -47,7 +47,7 @@ def test_example_is_generic() -> None:
 
 
 def test_every_offending_key_is_named() -> None:
-    """REQ-027: missing, unknown and mistyped keys are all named at once."""
+    """REQ-028: missing, unknown and mistyped keys are all named at once."""
     data: dict[str, Any] = tomllib.loads(TEST_POLICY)
     del data["skip_forks"]
     data["extra"] = 1
@@ -82,7 +82,7 @@ def test_every_offending_key_is_named() -> None:
 
 
 def test_layer_tables_must_be_tables() -> None:
-    """REQ-027: repo_for and repos must be tables."""
+    """REQ-028: repo_for and repos must be tables."""
     data: dict[str, Any] = dict(tomllib.loads(TEST_POLICY), repo_for=[], repos="x")
     assert policy.validate(data, EXAMPLE) == [
         "repo_for: want table, have array",
@@ -103,7 +103,7 @@ def test_layer_tables_must_be_tables() -> None:
 def test_unreadable_or_invalid_policy_refused(
     tmp_path: Path, text: str | bytes | None, message: str
 ) -> None:
-    """REQ-027: a missing, malformed or incomplete policy refuses to start."""
+    """REQ-028: a missing, malformed or incomplete policy refuses to start."""
     path = tmp_path / "policy.toml"
     if isinstance(text, bytes):
         path.write_bytes(text)
@@ -114,14 +114,14 @@ def test_unreadable_or_invalid_policy_refused(
 
 
 def test_unknown_skip_check_refused(tmp_path: Path) -> None:
-    """REQ-027: skip_checks may only name a repo check's label."""
+    """REQ-028: skip_checks may only name a repo check's label."""
     text = TEST_POLICY + '\n[repos."o/r"]\nskip_checks = ["no such check"]\n'
     with pytest.raises(SystemExit, match="no check is labeled 'no such check'"):
         cli.load_policy(str(write(tmp_path, text)))
 
 
 def test_repo_values_layer_in_order(tmp_path: Path) -> None:
-    """REQ-005: [repo], kind layers, then the repo's own table, which wins."""
+    """REQ-007: [repo], kind layers, then the repo's own table, which wins."""
     text = TEST_POLICY + (
         "\n[repo_for.organization_public]\nretention_days = 30\n"
         '\n[repos."Acme/Pub"]\nretention_days = 7\nsettings = { has_wiki = true }\n'
@@ -139,7 +139,7 @@ def test_repo_values_layer_in_order(tmp_path: Path) -> None:
 
 
 def test_skipped_repos_print_one_line_each(gs: Harness) -> None:
-    """REQ-008: skipped forks, archived and named repos get one line, nothing more."""
+    """REQ-010: skipped forks, archived and named repos get one line, nothing more."""
     text = TEST_POLICY.replace("skip_forks = false", "skip_forks = true").replace(
         "skip_archived = false", "skip_archived = true"
     )
@@ -158,8 +158,8 @@ def test_skipped_repos_print_one_line_each(gs: Harness) -> None:
 
 
 def test_skip_checks_prints_a_skip_line(gs: Harness) -> None:
-    """REQ-005: a named repo's skip_checks leaves those checks out, with a line."""
-    label = "webhooks: only allowed_webhooks"
+    """REQ-007: a named repo's skip_checks leaves those checks out, with a line."""
+    label = "webhooks: only allowed_webhooks, each verifying TLS"
     pref = "template repository (Settings → General)"
     text = TEST_POLICY + f'\n[repos."{ME}/pub"]\nskip_checks = ["{label}", "{pref}"]\n'
     write(gs.tmp, text)
@@ -179,7 +179,7 @@ def ci_apply_policy(gs: Harness) -> None:
 
 
 def test_ci_apply_warns_first_then_writes(gs: Harness) -> None:
-    """REQ-019, REQ-020: allowed by the policy, --ci --apply warns, then applies."""
+    """REQ-022: allowed by the policy, --ci --apply warns, then applies."""
     ci_apply_policy(gs)
     make = gs.ci()
     r = gs.run(["--ci", "--apply"], make_api=make)
@@ -191,7 +191,7 @@ def test_ci_apply_warns_first_then_writes(gs: Harness) -> None:
 
 
 def test_ci_apply_one_repo_uses_its_owners_token(gs: Harness) -> None:
-    """REQ-012 with --ci: only that repo changes, through its owner's token."""
+    """REQ-014 with --ci: only that repo changes, through its owner's token."""
     ci_apply_policy(gs)
     make = gs.ci()
     gs.run(["--ci", "--apply", f"{ORG}/orgpub"], make_api=make)
@@ -213,7 +213,7 @@ def test_ci_apply_one_repo_without_its_owners_token_fails(gs: Harness) -> None:
 
 
 def test_archived_and_forked_repos_are_covered_like_others(gs: Harness) -> None:
-    """REQ-005, REQ-009: forks get every repo step; archived ones are never changed."""
+    """REQ-007, REQ-011: forks get every repo step; archived ones are never changed."""
     world = {ME: [repo(f"{ME}/forked", fork=True), repo(f"{ME}/old", archived=True)]}
     fake = FakeGitHub(repos=world, orgs=())
     r = gs.run(["--apply"], fake)
@@ -223,20 +223,32 @@ def test_archived_and_forked_repos_are_covered_like_others(gs: Harness) -> None:
     assert r.one(f"{ME}/old", "Dependabot alerts")[1] in ("✔", "✘")
 
 
-def test_checklist_keys_match_the_code() -> None:
-    """REQ-028: the example's by-hand and preference keys are exactly the code's."""
-    pairs = [
-        ("account", account.PERSONAL_CHECKLIST, account.PERSONAL_PREFERENCES),
-        ("org", orgs.ORG_CHECKLIST, orgs.ORG_PREFERENCES),
-        (
-            "repo",
-            [k for k, _ in repos.REPO_CHECKLIST],
-            [k for k, _ in repos.REPO_PREFERENCES],
-        ),
-    ]
-    for area, checklist, preferences in pairs:
-        assert list(EXAMPLE[area]["by_hand"]) == list(checklist), area
-        assert list(EXAMPLE[area]["preferences"]) == list(preferences), area
+def test_no_by_hand_checklists_and_preferences_on() -> None:
+    """REQ-005, REQ-030: no settings no API can read, and preferences checked."""
+    for area in ("account", "org", "repo"):
+        assert "by_hand" not in EXAMPLE[area]
+        assert "preferences" not in EXAMPLE[area]
+    assert EXAMPLE["check_preferences"] is True
+
+
+def test_preferences_off_reads_none_and_says_so_once(gs: Harness) -> None:
+    """REQ-006: check_preferences = false leaves every preference out, unread,
+    with one line per account, org and repo."""
+    write(
+        gs.tmp,
+        TEST_POLICY.replace("check_preferences = true", "check_preferences = false"),
+    )
+    fake = FakeGitHub(repos={ME: [repo(f"{ME}/pub")], ORG: [repo(f"{ORG}/r")]})
+    r = gs.run(["--apply"], fake)
+    assert r.text.count(github.PREFERENCES_OFF) == 4
+    read = [c[1] for c in fake.calls]
+    for path in ("/topics", "/actions/cache/", "/issue-types", "/social_accounts"):
+        assert not [p for p in read if path in p], path
+    queries = {c[2]["query"] for c in fake.calls if c[1] == "/graphql"}
+    assert github.USER_PROFILE_QUERY not in queries
+    assert github.REPO_SOCIAL_PREVIEW_QUERY not in queries
+    assert "pronouns and status" not in r.text
+    assert "Code quality" not in r.text
 
 
 def test_allowed_action_sources_skip_without_an_allowlist(gs: Harness) -> None:
@@ -293,7 +305,7 @@ def test_toggle_off_deletes_and_checks_off(gs: Harness) -> None:
 def test_ci_refuses_unless_its_repo_is_confirmed_private(
     gs: Harness, runner: str | None, answer: Any, message: str
 ) -> None:
-    """REQ-038: --ci fails closed before any check unless its repo is private."""
+    """REQ-037: --ci fails closed before any check unless its repo is private."""
     make = gs.ci()
     if runner is None:
         gs.mp.delenv("GITHUB_REPOSITORY")
@@ -308,7 +320,7 @@ def test_ci_refuses_unless_its_repo_is_confirmed_private(
 
 
 def test_bypass_actors_and_baseline_values_come_from_the_policy(gs: Harness) -> None:
-    """REQ-007: bypass actors, Pages, OIDC and allowed limits are policy values."""
+    """REQ-009: bypass actors, Pages, OIDC and allowed limits are policy values."""
     text = TEST_POLICY.replace(
         "ruleset_bypass_actors = []",
         'ruleset_bypass_actors = ["OrganizationAdmin::always", "Team:7:pull_request"]',
@@ -322,7 +334,8 @@ def test_bypass_actors_and_baseline_values_come_from_the_policy(gs: Harness) -> 
         routes={
             "/interaction-limits$": {"limit": "x", "expires_at": "soon"},
             f"^/orgs/{ORG}/actions/oidc/customization/sub$": {
-                "include_claim_keys": ["repo"]
+                "include_claim_keys": ["repo"],
+                "use_immutable_subject": True,
             },
         },
     )
@@ -342,7 +355,7 @@ def test_bypass_actors_and_baseline_values_come_from_the_policy(gs: Harness) -> 
 
 
 def test_bad_bypass_actor_refused(tmp_path: Path) -> None:
-    """REQ-027: a bypass actor must be ACTOR_TYPE:ACTOR_ID:BYPASS_MODE."""
+    """REQ-028: a bypass actor must be ACTOR_TYPE:ACTOR_ID:BYPASS_MODE."""
     text = TEST_POLICY.replace(
         "ruleset_bypass_actors = []", 'ruleset_bypass_actors = ["admin"]'
     )
@@ -351,7 +364,7 @@ def test_bad_bypass_actor_refused(tmp_path: Path) -> None:
 
 
 def test_apply_one_skip_line_reaches_the_report(gs: Harness) -> None:
-    """REQ-008: --apply OWNER/REPO on a skipped repo records its line for the report."""
+    """REQ-010: --apply OWNER/REPO on a skipped repo records its line for the report."""
     write(gs.tmp, TEST_POLICY + f'\n[repos."{ME}/pub"]\nskip = true\n')
     gs.run(["--apply", f"{ME}/pub"], FakeGitHub())
     assert f"{ME}/pub: left out by the policy" in gs.report.read_text(encoding="utf-8")

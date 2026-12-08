@@ -17,33 +17,47 @@ from github_settings import policy
 # The tool's GraphQL documents, which the API guard allows exactly, live in
 # github.py; re-exported here, where the repo steps use them.
 from github_settings.github import (
+    APP_UNREADABLE,
+    REPO_MERGE_QUEUE_QUERY,
+    REPO_SOCIAL_PREVIEW_QUERY,
+    RUN,
+    Api,
+    ApiError,
+    Audit,
+    Skip,
+    Step,
+    absent,
+    agents_off,
+    changed_fields,
+    diff,
+    fields,
+    graphql,
+    graphql_node,
+    heading,
+    hook_problems,
+    item,
+    limit_found,
+    listed,
+    names,
+    paged,
+    plan_limit,
+    preferences,
+    run_audits,
+    run_steps,
+    secret_names,
+    section,
+    sources_problems,
+    terminal_only,
+    unexpected,
+    variable_names,
+)
+from github_settings.github import (
     REPO_MUTATION as REPO_MUTATION,
 )
 from github_settings.github import (
     REPO_QUERY as REPO_QUERY,
 )
-from github_settings.github import (
-    RUN,
-    Api,
-    ApiError,
-    Audit,
-    Step,
-    absent,
-    by_hand,
-    diff,
-    fields,
-    graphql,
-    heading,
-    item,
-    limit_found,
-    names,
-    paged,
-    run_audits,
-    secret_names,
-    section,
-    unexpected,
-    variable_names,
-)
+from github_settings.orgs import find_configuration
 
 ######################################################################################
 #                                      Globals                                       #
@@ -52,6 +66,12 @@ from github_settings.github import (
 # Settings endpoints that answer 404 when the feature is off, instead of {"enabled":
 # false}.
 ENABLE_BY_PRESENCE = {"/vulnerability-alerts", "/immutable-releases"}
+# Repo steps whose read needs write access, which a read-only app can't have
+# (GitHub's "Permissions required for GitHub Apps"): the app run skips them.
+WRITE_ONLY_STEP_READS = {
+    "/interaction-limits/pulls/creation-cap",
+    "/code-quality/setup",
+}
 
 APP_UNREADABLE_LABEL = (
     "merge settings and ruleset bypass lists: checked by the terminal run "
@@ -63,10 +83,33 @@ ARCHIVED_LABEL = "archived: checked only (GitHub refuses changes to archived rep
 # languages); if that read fails, only the step fails.
 RULESET_STEP = "ruleset on default branch"
 CODEQL_STEP = "CodeQL default setup"
+CONFIGURATION_STEP = "code security configuration"
 
 # The two rulesets this tool manages, matched by name.
 RULESET_NAME = "default-branch"
 TAG_RULESET_NAME = "tags"
+
+# Attachment states of a code security configuration that mean the repo has
+# it (GET /repos/OWNER/REPO/code-security-configuration).
+ATTACHED = ("attached", "enforced")
+# Configuration fields a private repo gets only with GitHub Secret Protection
+# (secret_scanning*) or Code Security (code_scanning*), the two products
+# GitHub Advanced Security (advanced_security) was split into; the REST
+# description says an attach without the licenses enables "only free
+# features". Dependency graph, Dependabot and private vulnerability reporting
+# are free.
+PAID_FEATURES = ("advanced_security", "code_scanning", "secret_scanning")
+PAID_SKIP = (
+    "needs Secret Protection or Code Security for private repos (the org's plan "
+    "is Free)"
+)
+ARCHIVED_SKIP = "archived: not attached (GitHub refuses changes to archived repos)"
+# A private repo without Secret Protection: GET /repos/OWNER/REPO leaves these
+# security_and_analysis keys out entirely (probed on GitHub Free, 2026-12-06).
+SCANNING_PLAN_SKIP = (
+    "secret scanning and push protection: needs Secret Protection (GitHub's "
+    "answer for this private repo lacks them)"
+)
 
 # App ID of GitHub Actions: required checks only count when Actions reports them,
 # so another app can't post a fake passing status under the same name.
@@ -104,51 +147,6 @@ APP_UNREADABLE_REPO_SETTINGS = (
     "delete_branch_on_merge",
     "allow_update_branch",
     "allow_auto_merge",
-)
-
-# Settings no API can read, as "page → setting" (the policy's [repo.by_hand]
-# and [repo.preferences] keys) and the repos each exists in: "all", "public"
-# or "private". In the order of GitHub's settings sidebar, then of the page.
-REPO_CHECKLIST = (
-    (
-        "General → Pushes → Limit how many branches and tags can be updated in a "
-        "single push",
-        "all",
-    ),
-    ("General → Archives → Include Git LFS objects in archives", "all"),
-    (
-        "Moderation options → Code review limits → Limit to users explicitly "
-        "granted read or higher access",
-        "public",
-    ),
-    ("Moderation options → Reported content → accept content reports from", "public"),
-    ("Copilot → Code review → Allow Copilot to approve pull requests", "all"),
-    (
-        "Copilot → Code review → Allow Copilot approvals to count toward merge "
-        "requirements",
-        "all",
-    ),
-    (
-        "Copilot → Code review → Block reviews requested with an external Copilot "
-        "license",
-        "all",
-    ),
-    ("Advanced Security → Code scanning → Copilot Autofix", "public"),
-    ("Email notifications → push notification addresses", "all"),
-)
-REPO_PREFERENCES = (
-    ("General → Social preview", "public"),
-    ("General → Features → Preserve this repository", "all"),
-    ("General → Issues → Auto-close issues with merged linked pull requests", "all"),
-    ("Codespaces → prebuilds", "all"),
-    (
-        "Advanced Security → Private vulnerability reporting → Require a CWE "
-        "assignment, rate limits",
-        "public",
-    ),
-    ("Advanced Security → Automatic dependency submission", "all"),
-    ("Advanced Security → Dependabot rules", "all"),
-    ("Advanced Security → Grouped security updates", "all"),
 )
 
 WORKFLOWS_LABEL = (
@@ -295,9 +293,11 @@ def plan(
     """
     plan
 
-    Lists the settings to apply, in order. Features GitHub Free offers only on
-    public repos are left out for private repos, and an org's private repos
-    get their Actions policy from the org.
+    Lists the managed settings to apply, in order. Where a setting applies is
+    SETTINGS.md's "Applies to": an org's private repos get their Actions
+    policy from the org, and an org's repos get Dependabot, secret scanning,
+    CodeQL and private vulnerability reporting from the org's code security
+    configuration (REQ-019).
 
     Args:
         owner (str): The repo owner (user or org).
@@ -312,12 +312,13 @@ def plan(
     Returns:
         list[tuple[str, str, str, dict | None]]: (label, method, path, body);
         paths are relative to /repos/OWNER/REPO. TOGGLE steps turn a feature
-        on (PUT) or off (DELETE), their body being whether it's on; a SKIP
-        step only prints a skip line, its body saying why.
+        on (PUT) or off (DELETE), their body being whether it's on; ATTACH
+        attaches the org's code security configuration named in its body; a
+        SKIP step only prints a skip line, its body saying why.
     """
     pol = policy.for_repo(repo, is_public, is_org)
     repo_body = dict(pol["settings"])
-    if is_public:
+    if not is_org:
         repo_body["security_and_analysis"] = pol["security_and_analysis"]
     sources = pol["allowed_action_sources"]
     patterns = {
@@ -325,12 +326,14 @@ def plan(
         for p in sources["patterns_allowed"]
     }
     selected = pol["actions"]["allowed_actions"] == "selected"
+    configuration = policy.POLICY["org"]["code_security_configuration"]["name"]
     # In the order of GitHub's repo settings pages (General, Actions, Advanced
-    # Security), except that the rulesets come last: the branch ruleset's CodeQL
-    # gate needs CodeQL set up first. Other dependencies kept: the Actions policy
-    # before its allowed sources, Dependabot alerts before security updates. Each
-    # entry is (applies, step); GRAPHQL steps change the fields of their body
-    # through GitHub's GraphQL API (see check_step and apply_step).
+    # Security, Copilot, Moderation), except that the rulesets come last: the
+    # branch ruleset's CodeQL gate needs CodeQL set up first. Other
+    # dependencies kept: the Actions policy before its allowed sources,
+    # Dependabot alerts before security updates. Each entry is (applies,
+    # step); GRAPHQL steps change the fields of their body through GitHub's
+    # GraphQL API (see check_step and apply_step).
     candidates = [
         (True, ("merge, branch and feature settings", "PATCH", "", repo_body)),
         # Its own step, so a rejection can't block the settings above.
@@ -381,7 +384,7 @@ def plan(
             ("Actions permissions", "PUT", "/actions/permissions", pol["actions"]),
         ),
         (
-            is_public,
+            True,
             (
                 "allowed action sources",
                 "PUT",
@@ -437,7 +440,16 @@ def plan(
             ),
         ),
         (
-            is_public,
+            is_org,
+            (
+                CONFIGURATION_STEP,
+                "ATTACH",
+                "/code-security-configuration",
+                configuration,
+            ),
+        ),
+        (
+            is_public and not is_org,
             (
                 "private vulnerability reporting",
                 "TOGGLE",
@@ -446,7 +458,7 @@ def plan(
             ),
         ),
         (
-            True,
+            not is_org,
             (
                 "Dependabot alerts",
                 "TOGGLE",
@@ -455,7 +467,7 @@ def plan(
             ),
         ),
         (
-            True,
+            not is_org,
             (
                 "Dependabot security updates",
                 "TOGGLE",
@@ -464,7 +476,16 @@ def plan(
             ),
         ),
         (
-            is_public,
+            True,
+            (
+                "Dependabot runner",
+                "PUT",
+                "/dependabot/runner-settings",
+                pol["dependabot_runner"],
+            ),
+        ),
+        (
+            not is_org,
             (
                 CODEQL_STEP,
                 "PATCH",
@@ -474,6 +495,28 @@ def plan(
         ),
         (
             is_public,
+            ("AI Scan", "PATCH", "/code-scanning/ai-scan", pol["ai_scan"]),
+        ),
+        (
+            True,
+            (
+                "Copilot code review data access",
+                "PATCH",
+                "/copilot/code-review/settings",
+                pol["copilot_review_access"],
+            ),
+        ),
+        (
+            is_public,
+            (
+                "pull request creation cap",
+                "PATCH",
+                "/interaction-limits/pulls/creation-cap",
+                pol["pr_creation_cap"],
+            ),
+        ),
+        (
+            True,
             (
                 RULESET_STEP,
                 "RULESET",
@@ -481,9 +524,66 @@ def plan(
                 ruleset_body(checks, approvals, pol),
             ),
         ),
+        (True, ("ruleset on tags", "RULESET", "/rulesets", tag_ruleset_body(pol))),
+    ]
+    return [step for applies, step in candidates if applies]
+
+
+def preference_plan(repo: str, is_public: bool, is_org: bool) -> list[Step]:
+    """
+    preference_plan
+
+    Lists the repo's preferences the API can change, as steps like plan()'s.
+
+    Args:
+        repo (str): OWNER/REPO.
+        is_public (bool): Whether the repo is public.
+        is_org (bool): Whether an organization owns the repo.
+
+    Returns:
+        list[tuple[str, str, str, dict]]: (label, method, path, body); PUTS
+        puts each body of its {path: body} map.
+    """
+    pol = policy.for_repo(repo, is_public, is_org)
+    cache = pol["actions_cache"]
+    candidates = [
         (
-            is_public,
-            ("ruleset on tags", "RULESET", "/rulesets", tag_ruleset_body(pol)),
+            True,
+            (
+                "template repository (Settings → General)",
+                "PATCH",
+                "",
+                {"is_template": pol["is_template"]},
+            ),
+        ),
+        (
+            True,
+            (
+                "Actions cache retention and storage limits",
+                "PUTS",
+                "",
+                {
+                    "/actions/cache/retention-limit": {
+                        "max_cache_retention_days": cache["max_cache_retention_days"]
+                    },
+                    "/actions/cache/storage-limit": {
+                        "max_cache_size_gb": cache["max_cache_size_gb"]
+                    },
+                },
+            ),
+        ),
+        (
+            True,
+            (
+                "Copilot code review settings",
+                "PATCH",
+                "/copilot/code-review/settings",
+                pol["copilot_review_preferences"],
+            ),
+        ),
+        (
+            is_org,
+            ("Code quality", "PATCH", "/code-quality/setup", pol["code_quality"]),
         ),
     ]
     return [step for applies, step in candidates if applies]
@@ -590,9 +690,10 @@ def current_extras(
     try:
         ruleset = find_ruleset(api, base)
     except ApiError as err:
-        # 404: no ruleset yet. Any other error must fail the ruleset step, not
-        # quietly drop the repo's own required checks.
-        if err.status == 404:
+        # 404: no ruleset yet; a plan refusal (REQ-004): the ruleset step
+        # itself becomes a plan skip. Any other error must fail the ruleset
+        # step, not quietly drop the repo's own required checks.
+        if err.status == 404 or plan_limit(err):
             return [], 0
         raise
     if not ruleset:
@@ -648,11 +749,34 @@ def skip_reason(info: dict[str, Any]) -> str:
     return ""
 
 
+def repo_node(api: Api, document: str, repo: str) -> dict[str, Any]:
+    """
+    repo_node
+
+    Reads repo settings only GitHub's GraphQL API can read, with one of the
+    tool's repository queries.
+
+    Args:
+        api (callable): The API function from make_api.
+        document (str): The query.
+        repo (str): OWNER/REPO.
+
+    Returns:
+        dict: The repository fields the query asks for.
+
+    Raises:
+        ApiError: If the query fails or finds no repository.
+    """
+    owner, name = repo.split("/")
+    return graphql_node(api, document, {"owner": owner, "name": name}, "repository")
+
+
 def graphql_settings(api: Api, repo: str) -> dict[str, Any]:
     """
     graphql_settings
 
-    Reads the repo settings only GitHub's GraphQL API can read, in one query.
+    Reads the managed repo settings only GitHub's GraphQL API can read, in
+    one query.
 
     Args:
         api (callable): The API function from make_api.
@@ -664,11 +788,86 @@ def graphql_settings(api: Api, repo: str) -> dict[str, Any]:
     Raises:
         ApiError: If the query fails or finds no repository.
     """
-    owner, name = repo.split("/")
-    found = graphql(api, REPO_QUERY, {"owner": owner, "name": name}).get("repository")
-    if not isinstance(found, dict):
-        raise ApiError(404, f"GraphQL: no repository {repo}")
-    return found
+    return repo_node(api, REPO_QUERY, repo)
+
+
+def attachment_problems(found: Any, name: str) -> list[str]:
+    """
+    attachment_problems
+
+    Compares a repo's code security configuration attachment with the one
+    the policy names.
+
+    Args:
+        found (dict | None): GET /repos/OWNER/REPO/code-security-configuration
+            (None: GitHub answered 204, nothing attached).
+        name (str): The wanted configuration's name.
+
+    Returns:
+        list[str]: What differs; empty when it's attached.
+    """
+    if not found:
+        return [f"configuration: want {name!r}, have none attached"]
+    have = (found.get("configuration") or {}).get("name")
+    problems = diff({"configuration": name}, {"configuration": have})
+    if found.get("status") not in ATTACHED:
+        problems.append(f"status: want one of {ATTACHED}, have {found.get('status')!r}")
+    return problems
+
+
+def without_absent(body: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+    """
+    without_absent
+
+    Leaves out of a repo's settings body the security_and_analysis features
+    GitHub's answer for a private repo lacks: the plan doesn't offer them
+    there, so they're neither compared nor sent. A public repo's body is
+    kept whole, so a missing key there still fails.
+
+    Args:
+        body (dict): The settings body from plan().
+        info (dict): The repo's GET /repos response.
+
+    Returns:
+        dict: The body to check and send.
+    """
+    want = body.get("security_and_analysis")
+    if kind(info)[0] or not want:
+        return body
+    have = info.get("security_and_analysis") or {}
+    kept = {k: v for k, v in want.items() if k in have}
+    trimmed = {k: v for k, v in body.items() if k != "security_and_analysis"}
+    return trimmed | ({"security_and_analysis": kept} if kept else {})
+
+
+def attach_skip(api: Api, base: str, info: dict[str, Any]) -> None:
+    """
+    attach_skip
+
+    Leaves a repo out of the configuration attachment where GitHub would
+    refuse it (REQ-018): an archived repo, and a private repo of an org whose
+    plan is Free while the policy's configuration has paid features. An org
+    plan the token can't see leaves the repo in.
+
+    Args:
+        api (callable): The API function from make_api.
+        base (str): /repos/OWNER/REPO.
+        info (dict): The repo's GET /repos response.
+
+    Raises:
+        Skip: With why the repo is left out.
+        ApiError: If the org can't be read.
+    """
+    if info.get("archived"):
+        raise Skip(ARCHIVED_SKIP)
+    if kind(info)[0]:
+        return
+    want = policy.POLICY["org"]["code_security_configuration"]
+    if not any(k.startswith(PAID_FEATURES) and v == "enabled" for k, v in want.items()):
+        return
+    org = api("GET", f"/orgs/{base.split('/')[2]}") or {}
+    if (org.get("plan") or {}).get("name") == "free":
+        raise Skip(PAID_SKIP)
 
 
 def check_step(
@@ -689,15 +888,21 @@ def check_step(
         api (callable): The API function from make_api.
         base (str): /repos/OWNER/REPO.
         info (dict): The repo's GET /repos response.
-        method (str): The planned method (PATCH, PUT, TOGGLE, RULESET or GRAPHQL).
+        method (str): The planned method (PATCH, PUT, PUTS, TOGGLE, RULESET,
+            ATTACH or GRAPHQL).
         path (str): The planned path, relative to base.
-        body (dict | bool | None): The planned body.
+        body (dict | bool | str | None): The planned body.
         read (dict | None): The repo's GraphQL settings once read, shared by
             its steps so one query serves them all.
 
     Returns:
         list[str]: Differences; empty when the setting matches.
+
+    Raises:
+        Skip: In the app run, for a setting whose read needs write access.
     """
+    if RUN["app"] and path in WRITE_ONLY_STEP_READS:
+        raise Skip(APP_UNREADABLE)
     if method == "GRAPHQL":
         # Discussions is readable over REST; the rest only over GraphQL.
         current = {"hasDiscussionsEnabled": info.get("has_discussions")}
@@ -719,7 +924,16 @@ def check_step(
         else:
             on = (api("GET", base + path) or {}).get("enabled")
         return diff({"enabled": body}, {"enabled": on})
+    if method == "ATTACH":
+        attach_skip(api, base, info)
+        return attachment_problems(api("GET", base + path), body)
+    if method == "PUTS":
+        found: list[str] = []
+        for sub, want in body.items():
+            found += diff(want, api("GET", base + sub))
+        return found
     if path == "":
+        body = without_absent(body, info)
         if RUN["app"]:
             body = {
                 k: v for k, v in body.items() if k not in APP_UNREADABLE_REPO_SETTINGS
@@ -733,6 +947,8 @@ def check_step(
         if RUN["app"]:
             del want["bypass_actors"], have["bypass_actors"]
         return diff(want, have)
+    if path.endswith("/selected-actions"):
+        return sources_problems(api, base + path, body)
     return diff(body, api("GET", base + path))
 
 
@@ -748,12 +964,14 @@ def apply_step(
         api (callable): The API function from make_api.
         base (str): /repos/OWNER/REPO.
         info (dict): The repo's GET /repos response.
-        method (str): The planned method (PATCH, PUT, TOGGLE, RULESET or GRAPHQL).
+        method (str): The planned method (PATCH, PUT, PUTS, TOGGLE, RULESET,
+            ATTACH or GRAPHQL).
         path (str): The planned path, relative to base.
-        body (dict | bool | None): The planned body.
+        body (dict | bool | str | None): The planned body.
 
     Raises:
-        ApiError: If GitHub refuses it, or the repo's node ID is missing.
+        ApiError: If GitHub refuses it, the repo's node ID is missing, or
+            the org has no configuration by the wanted name.
     """
     if method == "RULESET":
         apply_ruleset(api, base, body)
@@ -765,7 +983,39 @@ def apply_step(
         )
     elif method == "TOGGLE":
         api("PUT" if body else "DELETE", base + path)
+    elif method == "PUTS":
+        for sub, want in body.items():
+            api("PUT", base + sub, want)
+    elif method == "ATTACH":
+        # Only when it isn't attached yet: each attach starts an enablement
+        # GitHub limits per org.
+        attach_skip(api, base, info)
+        if attachment_problems(api("GET", base + path), body):
+            org = base.split("/")[2]
+            config = find_configuration(api, org, body)
+            if config is None:
+                raise ApiError(0, f"{org} has no code security configuration {body!r}")
+            if not info.get("id"):
+                raise ApiError(0, "GitHub's answer has no id for the repo")
+            api(
+                "POST",
+                f"/orgs/{org}/code-security/configurations/{config['id']}/attach",
+                {"scope": "selected", "selected_repository_ids": [info["id"]]},
+            )
+            status = (api("GET", base + path) or {}).get("status")
+            if status == "failed":
+                raise ApiError(0, "GitHub's attachment status is 'failed'")
+    elif method == "PATCH":
+        # A partial update: only the fields that differ (GitHub can refuse an
+        # unchanged one, such as a severity filter it no longer offers).
+        if path == "":
+            send = changed_fields(without_absent(body, info), info)
+        else:
+            send = changed_fields(body, api("GET", base + path))
+        if send:
+            api(method, base + path, send)
     else:
+        # PUTs replace the whole setting, so they send all of it.
         api(method, base + path, body)
 
 
@@ -928,29 +1178,145 @@ def other_rulesets(api: Api, base: str) -> list[str]:
     ]
 
 
-def repo_variables(api: Api, base: str) -> list[str]:
+def environments(api: Api, base: str) -> list[str]:
     """
-    repo_variables
+    environments
 
-    Lists a repo's Actions variables and each environment's, the latter as
-    ENVIRONMENT/NAME.
+    Lists a repo's deployment environments.
 
     Args:
         api (callable): The API function from make_api.
         base (str): /repos/OWNER/REPO.
 
     Returns:
+        list[str]: Environment names.
+    """
+    found = api("GET", f"{base}/environments") or {}
+    return [e["name"] for e in found.get("environments", [])]
+
+
+def environment_path(base: str, env: str) -> str:
+    """
+    environment_path
+
+    Builds an environment's path, its name URL-quoted.
+
+    Args:
+        base (str): /repos/OWNER/REPO.
+        env (str): The environment name.
+
+    Returns:
+        str: /repos/OWNER/REPO/environments/NAME.
+    """
+    return f"{base}/environments/{quote(env, safe='')}"
+
+
+def repo_variables(api: Api, base: str, agents: bool = True) -> list[str]:
+    """
+    repo_variables
+
+    Lists a repo's Actions and Agents variables and each environment's, the
+    latter as ENVIRONMENT/NAME.
+
+    Args:
+        api (callable): The API function from make_api.
+        base (str): /repos/OWNER/REPO.
+        agents (bool): Read the Agents list (False: the org's cloud agent is
+            off, and GitHub answers 404).
+
+    Returns:
         list[str]: Variable names.
     """
     found = variable_names(api, f"{base}/actions/variables")
-    for env in (api("GET", f"{base}/environments") or {}).get("environments", []):
+    if agents:
+        found += variable_names(api, f"{base}/agents/variables")
+    for env in environments(api, base):
         found += [
-            f"{env['name']}/{n}"
-            for n in variable_names(
-                api, f"{base}/environments/{quote(env['name'], safe='')}/variables"
-            )
+            f"{env}/{n}"
+            for n in variable_names(api, f"{environment_path(base, env)}/variables")
         ]
     return found
+
+
+def repo_secrets(api: Api, base: str, agents: bool = True) -> list[str]:
+    """
+    repo_secrets
+
+    Lists the names (never values) of a repo's Actions, Dependabot,
+    Codespaces and Agents secrets and each environment's, the latter as
+    ENVIRONMENT/NAME. Reading Codespaces secrets needs write access, which the
+    read-only app doesn't have: the terminal run checks them.
+
+    Args:
+        api (callable): The API function from make_api.
+        base (str): /repos/OWNER/REPO.
+        agents (bool): Read the Agents list (False: the org's cloud agent is
+            off, and GitHub answers 404).
+
+    Returns:
+        list[str]: Secret names.
+    """
+    kinds = ["actions", "dependabot"] + (["agents"] if agents else [])
+    if not RUN["app"]:
+        kinds.append("codespaces")
+    found = [n for k in kinds for n in secret_names(api, f"{base}/{k}/secrets")]
+    for env in environments(api, base):
+        found += [
+            f"{env}/{n}"
+            for n in secret_names(api, f"{environment_path(base, env)}/secrets")
+        ]
+    return found
+
+
+def environment_rules(api: Api, base: str) -> list[str]:
+    """
+    environment_rules
+
+    Lists each environment's deployment branch and tag policies and its
+    custom protection rules (an environment without them answers 404).
+
+    Args:
+        api (callable): The API function from make_api.
+        base (str): /repos/OWNER/REPO.
+
+    Returns:
+        list[str]: "ENV: branch PATTERN" and "ENV: rule APP" entries.
+    """
+    found = []
+    for env in environments(api, base):
+        path = environment_path(base, env)
+        policies = absent(api, f"{path}/deployment-branch-policies?per_page=100") or {}
+        found += [
+            f"{env}: branch {p['name']}" for p in policies.get("branch_policies", [])
+        ]
+        rules = absent(api, f"{path}/deployment_protection_rules") or {}
+        found += [
+            f"{env}: rule {(r.get('app') or {}).get('slug')}"
+            for r in rules.get("custom_deployment_protection_rules", [])
+        ]
+    return found
+
+
+def cloud_agent_problems(api: Api, base: str, want: dict[str, Any]) -> list[str]:
+    """
+    cloud_agent_problems
+
+    Compares the repo's Copilot cloud agent configuration with the policy;
+    allow_mcp_configuration stands for whether it has an MCP configuration.
+
+    Args:
+        api (callable): The API function from make_api.
+        base (str): /repos/OWNER/REPO.
+        want (dict): The policy's repo.copilot_cloud_agent.
+
+    Returns:
+        list[str]: What differs.
+    """
+    found = api("GET", f"{base}/copilot/cloud-agent/configuration") or {}
+    current = dict(
+        found, allow_mcp_configuration=found.get("mcp_configuration") is not None
+    )
+    return diff(want, current)
 
 
 def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list[Audit]:
@@ -976,10 +1342,15 @@ def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list
     is_public, is_org = kind(info)
     pol = policy.for_repo(repo, is_public, is_org)
     people = "outside" if is_org else "direct"
+
+    def agents() -> bool:
+        # An org whose cloud agent is off answers 404 for every Agents list.
+        return not (is_org and agents_off(api, owner))
+
     # In the order of GitHub's repo settings sidebar (General, Collaborators,
-    # Moderation options, Branches, Rules, Actions, Webhooks, Environments, Pages,
-    # Deploy keys, Secrets and variables, Autolink references); each entry is
-    # (applies, label, check).
+    # Moderation options, Branches, Rules, Actions, Webhooks, Copilot,
+    # Environments, Pages, Advanced Security, Deploy keys, Secrets and
+    # variables, Autolink references); each entry is (applies, label, check).
     candidates = [
         (
             True,
@@ -997,6 +1368,19 @@ def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list
             lambda: diff(pol["pull_requests"], info),
         ),
         (
+            is_org,
+            "merge queue",
+            lambda: diff(
+                {"merge_queue": pol["merge_queue"]},
+                {
+                    "merge_queue": repo_node(api, REPO_MERGE_QUEUE_QUERY, repo).get(
+                        "mergeQueue"
+                    )
+                    is not None
+                },
+            ),
+        ),
+        (
             True,
             "collaborators and invites: only allowed_collaborators",
             lambda: unexpected(
@@ -1012,15 +1396,14 @@ def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list
                     for i in paged(api, f"{base}/invitations?per_page=100")
                     if i.get("invitee")
                 ],
-                set(pol["allowed_collaborators"]),
+                pol["allowed_collaborators"],
             ),
         ),
         (
             is_org,
             "teams with access: only allowed_teams",
             lambda: unexpected(
-                names(api, f"{base}/teams?per_page=100", "slug"),
-                set(pol["allowed_teams"]),
+                names(api, f"{base}/teams?per_page=100", "slug"), pol["allowed_teams"]
             ),
         ),
         # Interaction limits only exist on public repos (private ones answer 405).
@@ -1034,23 +1417,38 @@ def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list
         ),
         (
             is_public,
-            "classic branch protection: only allowed_classic_protection",
-            lambda: unexpected(
-                classic_protection(api, base), set(pol["allowed_classic_protection"])
+            "pull request cap bypass: only allowed_pr_cap_bypass",
+            terminal_only(
+                lambda: unexpected(
+                    [
+                        u["login"]
+                        for u in api(
+                            "GET", f"{base}/interaction-limits/pulls/bypass-list"
+                        )
+                        or []
+                    ],
+                    pol["allowed_pr_cap_bypass"],
+                )
             ),
         ),
         (
-            is_public,
-            "rulesets: only the two managed ones and allowed_rulesets",
-            lambda: unexpected(other_rulesets(api, base), set(pol["allowed_rulesets"])),
+            True,
+            "classic branch protection: only allowed_classic_protection",
+            lambda: unexpected(
+                classic_protection(api, base), pol["allowed_classic_protection"]
+            ),
         ),
         (
-            is_public,
+            True,
+            "rulesets: only the two managed ones and allowed_rulesets",
+            lambda: unexpected(other_rulesets(api, base), pol["allowed_rulesets"]),
+        ),
+        (
+            True,
             "rulesets requesting Copilot code review: only "
             "allowed_copilot_review_rulesets",
             lambda: unexpected(
-                copilot_rulesets(api, base),
-                set(pol["allowed_copilot_review_rulesets"]),
+                copilot_rulesets(api, base), pol["allowed_copilot_review_rulesets"]
             ),
         ),
         (
@@ -1068,47 +1466,57 @@ def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list
         ),
         (
             True,
+            "Actions policies: only allowed_actions_policies",
+            terminal_only(
+                lambda: unexpected(
+                    listed(api, f"{base}/actions/policies", "policies"),
+                    pol["allowed_actions_policies"],
+                )
+            ),
+        ),
+        (
+            True,
             "self-hosted runners: only allowed_runners",
             lambda: unexpected(
-                [
-                    r["name"]
-                    for r in (
-                        api("GET", f"{base}/actions/runners?per_page=100") or {}
-                    ).get("runners", [])
-                ],
-                set(pol["allowed_runners"]),
+                listed(api, f"{base}/actions/runners", "runners"),
+                pol["allowed_runners"],
             ),
         ),
         (
             True,
             "OIDC subject claim (Settings → Actions → OIDC)",
             lambda: diff(
-                {"use_default": pol["oidc_default_subject"]},
+                {
+                    "use_default": pol["oidc_default_subject"],
+                    "use_immutable_subject": pol["oidc_immutable_subject"],
+                },
                 api("GET", f"{base}/actions/oidc/customization/sub"),
             ),
         ),
         (
             True,
-            "webhooks: only allowed_webhooks",
-            lambda: unexpected(
-                [
-                    h["config"].get("url", h["name"])
-                    for h in paged(api, f"{base}/hooks?per_page=100")
-                ],
-                set(pol["allowed_webhooks"]),
+            "webhooks: only allowed_webhooks, each verifying TLS",
+            lambda: hook_problems(
+                paged(api, f"{base}/hooks?per_page=100"), pol["allowed_webhooks"]
             ),
         ),
         (
             True,
+            "Copilot cloud agent configuration (change by hand: Settings → Copilot "
+            "→ Cloud agent)",
+            lambda: cloud_agent_problems(api, base, pol["copilot_cloud_agent"]),
+        ),
+        (
+            True,
             "environments: only allowed_environments",
+            lambda: unexpected(environments(api, base), pol["allowed_environments"]),
+        ),
+        (
+            True,
+            "environment branch policies and protection rules: only "
+            "allowed_environment_rules",
             lambda: unexpected(
-                [
-                    e["name"]
-                    for e in (api("GET", f"{base}/environments") or {}).get(
-                        "environments", []
-                    )
-                ],
-                set(pol["allowed_environments"]),
+                environment_rules(api, base), pol["allowed_environment_rules"]
             ),
         ),
         (
@@ -1127,33 +1535,39 @@ def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list
         ),
         (
             True,
+            "custom secret patterns: only allowed_secret_patterns",
+            terminal_only(
+                lambda: unexpected(
+                    [
+                        p["name"]
+                        for p in api("GET", f"{base}/secret-scanning/custom-patterns")
+                        or []
+                    ],
+                    pol["allowed_secret_patterns"],
+                )
+            ),
+        ),
+        (
+            True,
             "deploy keys: only allowed_deploy_keys",
             lambda: unexpected(
                 names(api, f"{base}/keys?per_page=100", "title"),
-                set(pol["allowed_deploy_keys"]),
+                pol["allowed_deploy_keys"],
             ),
         ),
         (
             True,
-            "repo secrets (Actions, Dependabot, Codespaces): only allowed_secrets",
+            "repo secrets (Actions, Dependabot, Codespaces, Agents, environments): "
+            "only allowed_secrets",
             lambda: unexpected(
-                secret_names(api, f"{base}/actions/secrets")
-                + secret_names(api, f"{base}/dependabot/secrets")
-                # Reading Codespaces secrets needs write access, which the
-                # read-only app doesn't have: the terminal run checks them.
-                + (
-                    []
-                    if RUN["app"]
-                    else secret_names(api, f"{base}/codespaces/secrets")
-                ),
-                set(pol["allowed_secrets"]),
+                repo_secrets(api, base, agents()), pol["allowed_secrets"]
             ),
         ),
         (
             True,
-            "repo variables (Actions, environments): only allowed_variables",
+            "repo variables (Actions, Agents, environments): only allowed_variables",
             lambda: unexpected(
-                repo_variables(api, base), set(pol["allowed_variables"])
+                repo_variables(api, base, agents()), pol["allowed_variables"]
             ),
         ),
         (
@@ -1161,7 +1575,7 @@ def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list
             "autolinks: only allowed_autolinks",
             lambda: unexpected(
                 [a["key_prefix"] for a in api("GET", f"{base}/autolinks") or []],
-                set(pol["allowed_autolinks"]),
+                pol["allowed_autolinks"],
             ),
         ),
     ]
@@ -1172,7 +1586,7 @@ def repo_preference_audits(api: Api, repo: str, info: dict[str, Any]) -> list[Au
     """
     repo_preference_audits
 
-    Lists a repo's readable preferences.
+    Lists a repo's readable preferences the API can't change.
 
     Args:
         api (callable): The API function from make_api.
@@ -1191,9 +1605,24 @@ def repo_preference_audits(api: Api, repo: str, info: dict[str, Any]) -> list[Au
             lambda: fields(info, filled=pol["filled"]),
         ),
         (
+            is_public,
+            "social preview",
+            lambda: diff(
+                {"custom_social_preview": pol["custom_social_preview"]},
+                {
+                    "custom_social_preview": repo_node(
+                        api, REPO_SOCIAL_PREVIEW_QUERY, repo
+                    ).get("usesCustomOpenGraphImage")
+                },
+            ),
+        ),
+        (
             True,
-            "template repository (Settings → General)",
-            lambda: diff({"is_template": pol["is_template"]}, info),
+            "topics: only allowed_topics",
+            lambda: unexpected(
+                (api("GET", f"/repos/{repo}/topics") or {}).get("names", []),
+                pol["allowed_topics"],
+            ),
         ),
         (
             is_org,
@@ -1205,7 +1634,7 @@ def repo_preference_audits(api: Api, repo: str, info: dict[str, Any]) -> list[Au
                     for p in api("GET", f"/repos/{repo}/properties/values") or []
                     if p.get("value") is not None
                 ],
-                set(pol["allowed_custom_property_values"]),
+                pol["allowed_custom_property_values"],
             ),
         ),
     ]
@@ -1217,7 +1646,7 @@ def check_labels() -> set[str]:
     check_labels
 
     Every label skip_checks can name: each repo kind's reported checks and
-    readable preferences. Listing them reads nothing.
+    preferences. Listing them reads nothing.
 
     Returns:
         set[str]: The labels.
@@ -1233,54 +1662,11 @@ def check_labels() -> set[str]:
                 "visibility": visibility,
                 "owner": {"login": "o", "type": owner_type},
             }
+            is_public, is_org = kind(info)
             found |= {label for label, _ in repo_audits(no_api, "o/r", info)}
             found |= {label for label, _ in repo_preference_audits(no_api, "o/r", info)}
+            found |= {label for label, *_ in preference_plan("o/r", is_public, is_org)}
     return found
-
-
-def repo_rest(api: Api, repo: str, info: dict[str, Any], me: str = "") -> bool:
-    """
-    repo_rest
-
-    Logs a repo's Reported, By hand and Preferences sections, plus what
-    GitHub Free leaves out of private repos.
-
-    Args:
-        api (callable): The API function from make_api.
-        repo (str): OWNER/REPO.
-        info (dict): The repo's GET /repos response.
-        me (str): The token user's login.
-
-    Returns:
-        bool: True if a reported check failed.
-    """
-    is_public, is_org = kind(info)
-    pol = policy.for_repo(repo, is_public, is_org)
-    skip = pol["skip_checks"]
-    if not is_public:
-        item(
-            "skip",
-            "rulesets, push protection, CodeQL, private vulnerability reporting, "
-            "allowed action sources: public repos only on GitHub Free",
-        )
-    section("Reported")
-    failed = run_audits(repo_audits(api, repo, info, me), skip)
-    if RUN["app"]:
-        item("skip", "repo Codespaces secrets: checked by the terminal run")
-    scope = ("all", "public" if is_public else "private")
-    return (
-        by_hand(
-            [(k, pol["by_hand"][k]) for k, where in REPO_CHECKLIST if where in scope],
-            [
-                (k, pol["preferences"][k])
-                for k, where in REPO_PREFERENCES
-                if where in scope
-            ],
-            repo_preference_audits(api, repo, info),
-            skip,
-        )
-        or failed
-    )
 
 
 def settle(
@@ -1297,8 +1683,8 @@ def settle(
     settle
 
     Checks, or applies, each planned setting of the repo and logs it, then
-    runs the rest of its checks. An archived repo is only checked: GitHub
-    refuses changes to it.
+    runs the rest of its checks and its preferences. An archived repo is
+    only checked: GitHub refuses changes to it.
 
     Args:
         api (callable): The API function from make_api.
@@ -1315,7 +1701,6 @@ def settle(
         int: 0 if everything is in place, 1 otherwise.
     """
     base = f"/repos/{repo}"
-    skipped = unread or {}
     try:
         info = api("GET", base)
     except ApiError as err:
@@ -1324,39 +1709,53 @@ def settle(
         return 1
     is_public, is_org = kind(info)
     heading(repo, "public" if is_public else "private")
-    failed = False
     read: dict[str, Any] = {}
     section("Managed")
     if apply and info.get("archived"):
         item("skip", ARCHIVED_LABEL)
         apply = False
-    for label, method, path, body in plan(
+
+    def check(step: Step) -> list[str]:
+        _, method, path, body = step
+        return check_step(api, base, info, method, path, body, read)
+
+    def change(step: Step) -> list[str]:
+        _, method, path, body = step
+        apply_step(api, base, info, method, path, body)
+        return []
+
+    steps = plan(
         repo.split("/")[0], is_public, is_org, checks, approvals, repo, me, languages
+    )
+    failed = run_steps(steps, check, change, apply, unread)
+    if any(
+        p == "" and m == "PATCH" and without_absent(b, info) != b
+        for _, m, p, b in steps
     ):
-        if label in skipped:
-            item("fail", f"{label}: can't work out the wanted value", [skipped[label]])
-            failed = True
-            continue
-        if method == "SKIP":
-            item("skip", f"{label}: {body}")
-            continue
-        if apply:
-            try:
-                apply_step(api, base, info, method, path, body)
-                item("pass", f"{label}: applied")
-            except ApiError as err:
-                item("fail", f"{label}: not applied", [str(err)])
-                failed = True
-            continue
-        try:
-            found = check_step(api, base, info, method, path, body, read)
-        except ApiError as err:
-            found = [f"can't read ({err})"]
-        item("fail" if found else "pass", label, found)
-        failed = failed or bool(found)
+        item("skip", SCANNING_PLAN_SKIP)
     if RUN["app"] and not apply:
         item("skip", APP_UNREADABLE_LABEL)
-    failed = repo_rest(api, repo, info, me) or failed
+    pol = policy.for_repo(repo, is_public, is_org)
+    skip = pol["skip_checks"]
+    section("Reported")
+    failed = run_audits(repo_audits(api, repo, info, me), skip) or failed
+    if RUN["app"]:
+        item("skip", "repo Codespaces secrets: checked by the terminal run")
+    failed = (
+        preferences(
+            lambda: (
+                run_steps(
+                    preference_plan(repo, is_public, is_org),
+                    check,
+                    change,
+                    apply,
+                    skip=skip,
+                )
+                | run_audits(repo_preference_audits(api, repo, info), skip)
+            )
+        )
+        or failed
+    )
     return 1 if failed else 0
 
 

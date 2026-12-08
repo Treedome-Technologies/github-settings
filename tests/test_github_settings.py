@@ -45,7 +45,7 @@ class FakeApi:
 
 
 class VisibilityGuardTests(unittest.TestCase):
-    """REQ-035: The tool must never change visibility, however it's called."""
+    """REQ-034: The tool must never change visibility, however it's called."""
 
     def test_api_refuses_visibility_keys(self) -> None:
         api = github.make_api("t", writes=True)
@@ -74,7 +74,7 @@ class VisibilityGuardTests(unittest.TestCase):
 
 
 class DiffTests(unittest.TestCase):
-    """REQ-007: diff() decides what --report calls drift."""
+    """REQ-009: diff() decides what --report calls drift."""
 
     def test_matching_subset_has_no_diff(self) -> None:
         self.assertEqual(
@@ -118,7 +118,7 @@ class DiffTests(unittest.TestCase):
 
 
 class PlanTests(unittest.TestCase):
-    """REQ-007: who gets which Actions policy (GitHub Free differs)."""
+    """REQ-009: who gets which Actions policy (GitHub Free differs)."""
 
     def paths(self, is_public: bool, is_org: bool) -> dict[str, Any]:
         return {
@@ -157,7 +157,7 @@ class SummaryTests(unittest.TestCase):
         fake = [
             {
                 "name": "me",
-                "items": items("pass", "todo"),
+                "items": items("pass", "skip"),
                 "repos": [
                     {
                         "name": "me/r",
@@ -173,7 +173,7 @@ class SummaryTests(unittest.TestCase):
             self.assertLogs(github.log) as logs,
         ):
             total = github.summary()
-        self.assertEqual(total, {"pass": 3, "fail": 1, "todo": 1, "skip": 1})
+        self.assertEqual(total, {"pass": 3, "fail": 1, "skip": 2})
         lines = [r.getMessage() for r in logs.records]
         self.assertTrue(
             any(line.endswith("  me/r") and "[✘]   1" in line for line in lines)
@@ -183,11 +183,12 @@ class SummaryTests(unittest.TestCase):
         legend = lines[2]
         for mark, _ in github.MARKS.values():
             self.assertIn(mark, legend)
-        self.assertIn("check by hand", legend)
+        self.assertIn("a feature your plan lacks", legend)
+        self.assertNotIn("[ ]", legend)
 
 
 class CodeqlLanguagesTests(unittest.TestCase):
-    """REQ-007: CodeQL scans exactly the repo's languages, plus actions."""
+    """REQ-009: CodeQL scans exactly the repo's languages, plus actions."""
 
     def test_languages_follow_the_code(self) -> None:
         api = FakeApi(
@@ -218,7 +219,7 @@ class CodeqlLanguagesTests(unittest.TestCase):
 
 
 class WorkflowUsesTests(unittest.TestCase):
-    """REQ-007: Repos may only call the shared .github reusable workflows at @main."""
+    """REQ-009: Repos may only call the shared .github reusable workflows at @main."""
 
     def test_only_shared_workflows_at_main_pass(self) -> None:
         text = """jobs:
@@ -320,27 +321,27 @@ def script_settings() -> set[tuple[str, str, str]]:
                 ("Repo", label, "preference")
                 for label, _ in repos.repo_preference_audits(no_api, "o/r", info)
             }
-    found |= {("Repo", k, "by hand") for k, _ in repos.REPO_CHECKLIST}
-    found |= {("Repo", k, "preference") for k, _ in repos.REPO_PREFERENCES}
+            found |= {
+                ("Repo", label, "preference")
+                for label, *_ in repos.preference_plan("o/r", is_public, is_org)
+            }
     found |= {("Org", label, "managed") for label, *_ in orgs.org_plan("o", "me")}
-    found.add(("Org", orgs.DEFAULT_CONFIGURATION_LABEL, "managed"))
     found |= {("Org", label, "reported") for label, _ in orgs.org_audits(no_api, "o")}
     with mock.patch.dict(github.RUN, {"app": True}):
         found |= {
             ("Org", label, "reported") for label, _ in orgs.org_audits(no_api, "o")
         }
-    found |= {("Org", k, "by hand") for k in orgs.ORG_CHECKLIST}
-    found |= {("Org", k, "preference") for k in orgs.ORG_PREFERENCES}
     found |= {
         ("Org", label, "preference")
         for label, _ in orgs.org_preference_audits(no_api, "o")
     }
     found |= {
+        ("Org", label, "preference") for label, *_ in orgs.org_preference_plan("o")
+    }
+    found |= {
         ("Personal", label, "reported")
         for label, _ in account.personal_audits(no_api, {})
     }
-    found |= {("Personal", k, "by hand") for k in account.PERSONAL_CHECKLIST}
-    found |= {("Personal", k, "preference") for k in account.PERSONAL_PREFERENCES}
     found |= {
         ("Personal", label, "preference")
         for label, _ in account.personal_preference_audits(no_api, {})
@@ -360,7 +361,7 @@ def fake_api(responses: dict[str, Any]) -> Api:
 
 
 class NewChecksTests(unittest.TestCase):
-    """REQ-005, REQ-006: the audit-added checks find what they look for."""
+    """REQ-007, REQ-008: the audit-added checks find what they look for."""
 
     def test_classic_protection_skips_ruleset_only_branches(self) -> None:
         api = fake_api(
@@ -392,13 +393,54 @@ class NewChecksTests(unittest.TestCase):
                 "/repos/o/r/actions/variables?per_page=100": {
                     "variables": [{"name": "A"}]
                 },
+                "/repos/o/r/agents/variables?per_page=100": {
+                    "variables": [{"name": "C"}]
+                },
                 "/repos/o/r/environments": {"environments": [{"name": "prod"}]},
                 "/repos/o/r/environments/prod/variables?per_page=100": {
                     "variables": [{"name": "B"}]
                 },
             }
         )
-        self.assertEqual(repos.repo_variables(api, "/repos/o/r"), ["A", "prod/B"])
+        self.assertEqual(repos.repo_variables(api, "/repos/o/r"), ["A", "C", "prod/B"])
+
+    def test_repo_and_environment_secrets(self) -> None:
+        responses = {
+            f"/repos/o/r/{kind}/secrets?per_page=100": {"secrets": [{"name": kind}]}
+            for kind in ("actions", "dependabot", "agents", "codespaces")
+        }
+        responses["/repos/o/r/environments"] = {"environments": [{"name": "a b"}]}
+        responses["/repos/o/r/environments/a%20b/secrets?per_page=100"] = {
+            "secrets": [{"name": "S"}]
+        }
+        found = repos.repo_secrets(fake_api(responses), "/repos/o/r")
+        self.assertEqual(
+            found, ["actions", "dependabot", "agents", "codespaces", "a b/S"]
+        )
+        with mock.patch.dict(github.RUN, {"app": True}):
+            found = repos.repo_secrets(fake_api(responses), "/repos/o/r")
+        self.assertNotIn("codespaces", found)
+
+    def test_environment_rules(self) -> None:
+        env = "/repos/o/r/environments"
+        api = fake_api(
+            {
+                env: {"environments": [{"name": "prod"}, {"name": "dev"}]},
+                f"{env}/prod/deployment-branch-policies?per_page=100": {
+                    "branch_policies": [{"name": "main"}]
+                },
+                f"{env}/prod/deployment_protection_rules": {
+                    "custom_deployment_protection_rules": [
+                        {"app": {"slug": "gate"}},
+                        {},
+                    ]
+                },
+            }
+        )
+        self.assertEqual(
+            repos.environment_rules(api, "/repos/o/r"),
+            ["prod: branch main", "prod: rule gate", "prod: rule None"],
+        )
 
     def test_role_holders_and_no_roles_feature(self) -> None:
         base = "/orgs/o/organization-roles"
@@ -430,7 +472,7 @@ class NewChecksTests(unittest.TestCase):
         self.assertEqual(found, ["me:npm/new (public, not allowlisted)"])
 
     def test_archived_repo_is_checked_but_never_changed(self) -> None:
-        # REQ-009: --apply only checks an archived repo.
+        # REQ-011: --apply only checks an archived repo.
         info = {
             "name": "r",
             "archived": True,
@@ -438,11 +480,9 @@ class NewChecksTests(unittest.TestCase):
             "owner": {"login": "o", "type": "User"},
         }
         api = FakeApi({("GET", "/repos/o/r"): info})
-        with (
-            mock.patch.object(repos, "repo_rest", return_value=False),
-            mock.patch.object(repos, "item") as item,
-        ):
+        with mock.patch.object(repos, "item") as item:
             repos.run(api, "o/r", [], 0)
+        # Managed settings and preferences alike are only read.
         self.assertEqual(
             [c for c in api.calls if c[0] != "GET" and c[1] != "/graphql"], []
         )
@@ -469,7 +509,7 @@ class SettingsInventoryTests(unittest.TestCase):
 
 
 class TargetsTests(unittest.TestCase):
-    """REQ-007: targets() works out each repo's required checks and approvals."""
+    """REQ-009: targets() works out each repo's required checks and approvals."""
 
     def setUp(self) -> None:
         # The owner's kind of setup: one shared check, old prefixes ignored, and
@@ -551,7 +591,7 @@ class TargetsTests(unittest.TestCase):
 
 
 class OrgManualSettingsTests(unittest.TestCase):
-    """REQ-007: Browser-only org settings point to the page where they're changed."""
+    """REQ-009: Browser-only org settings point to the page where they're changed."""
 
     def test_each_setting_names_its_settings_page(self) -> None:
         labels = {key: label for label, key, _ in orgs.manual_labels()}
@@ -586,7 +626,7 @@ class OrgManualSettingsTests(unittest.TestCase):
 
 
 class OutputTests(unittest.TestCase):
-    """REQ-010, REQ-012, REQ-013: check by default; colors only on a terminal."""
+    """REQ-012, REQ-014, REQ-015: check by default; colors only on a terminal."""
 
     def test_check_is_default_and_apply_is_opt_in(self) -> None:
         self.assertIsNone(cli.parse_args([]).apply)
@@ -603,7 +643,7 @@ class OutputTests(unittest.TestCase):
                 cli.parse_args(["--apply", bad])
 
     def test_apply_one_covers_any_repo_the_policy_doesnt_skip(self) -> None:
-        # REQ-005, REQ-008: forks and archived repos like any repo, unless skipped.
+        # REQ-007, REQ-010: forks and archived repos like any repo, unless skipped.
         def info(**kw: Any) -> dict[str, Any]:
             return dict({"full_name": "me/r", "archived": False, "fork": False}, **kw)
 

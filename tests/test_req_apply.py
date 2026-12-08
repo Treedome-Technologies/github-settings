@@ -1,13 +1,14 @@
-"""Requirement tests REQ-010..REQ-015: check by default, apply only on request."""
+"""Requirement tests REQ-012..REQ-020: check by default, apply only on request."""
 
 import http.client
+import re
 import urllib.error
 from typing import Any
 
 import pytest
 import wanted
 from conftest import Harness
-from fakegh import ORG, FakeGitHub, Raw, Run, populated, read_only
+from fakegh import ORG, FakeGitHub, Raw, Run, populated, read_only, repo_id
 
 import github_settings.cli as cli
 import github_settings.github as gh
@@ -24,7 +25,7 @@ ACCESS = [
 
 
 def test_check_changes_nothing(gs: Harness) -> None:
-    """REQ-010: without --apply only reads and GraphQL queries are sent."""
+    """REQ-012: without --apply only reads and GraphQL queries are sent."""
     fake = FakeGitHub()
     gs.run([], fake)
     assert [c for c in fake.writes() if c[1] == "/graphql"]
@@ -35,7 +36,7 @@ def test_check_changes_nothing(gs: Harness) -> None:
 
 
 def test_check_of_set_up_world_sends_only_gets(gs: Harness) -> None:
-    """REQ-010: a check against a set-up world (rulesets, environments) only reads."""
+    """REQ-012: a check against a set-up world (rulesets, environments) only reads."""
     fake = populated()
     shim = gs.wire(lambda token: fake)
     gs.run([], make_api=gh.make_api)
@@ -45,12 +46,12 @@ def test_check_of_set_up_world_sends_only_gets(gs: Harness) -> None:
     assert gs.writes == [False]
 
 
-PATH = "/repos/octo-user/pub/topics"  # a write REQ-035 allows with writes on
+PATH = "/repos/octo-user/pub/topics"  # a write REQ-034 allows with writes on
 
 
 @pytest.mark.parametrize("method", ["PUT", "PATCH", "POST", "DELETE"])
 def test_read_only_api_refuses_writes(gs: Harness, method: str) -> None:
-    """REQ-010: make_api without writes=True refuses anything but GET, unsent."""
+    """REQ-012: make_api without writes=True refuses anything but GET, unsent."""
     shim = gs.wire(lambda token: FakeGitHub())
     with pytest.raises(ValueError, match="refusing"):
         gh.make_api("tok")(method, PATH, {"description": "x"})
@@ -63,13 +64,22 @@ def test_read_only_api_refuses_writes(gs: Harness, method: str) -> None:
     "target", ["octo-user/pub", "acme/orgpriv", "octo-user/forked"]
 )
 def test_apply_one_repo_changes_only_it(gs: Harness, target: str) -> None:
-    """REQ-012: --apply OWNER/REPO writes to and covers that repo alone."""
-    fake = FakeGitHub()
+    """REQ-014: --apply OWNER/REPO writes to and covers that repo alone.
+
+    An org repo may be attached to the org's code security configuration
+    (REQ-018), naming only that repo.
+    """
+    fake = FakeGitHub(attached={})
     r = gs.run(["--apply", target], fake)
     assert fake.changes()
-    for _, path, body in fake.changes():
+    attach = rf"^/orgs/{ORG}/code-security/configurations/\d+/attach$"
+    for method, path, body in fake.changes():
         if path == "/graphql":
             assert body["variables"]["input"]["repositoryId"] == f"R_{target}"
+        elif re.match(attach, path):
+            assert target.startswith(f"{ORG}/")
+            assert (method, body["scope"]) == ("POST", "selected")
+            assert body["selected_repository_ids"] == [repo_id(target)]
         else:
             assert path == f"/repos/{target}" or path.startswith(f"/repos/{target}/")
     assert set(r.lines) == {target}
@@ -97,7 +107,7 @@ def test_apply_one_repo_changes_only_it(gs: Harness, target: str) -> None:
     ],
 )
 def test_bad_apply_value_rejected(gs: Harness, bad: str) -> None:
-    """REQ-013: an --apply value that isn't OWNER/REPO stops before any API use."""
+    """REQ-015: an --apply value that isn't OWNER/REPO stops before any API use."""
     used: list[str] = []
     gs.mp.setattr(cli, "make_api", lambda token: used.append(token))
     with pytest.raises(SystemExit) as e:
@@ -110,7 +120,7 @@ def test_bad_apply_value_rejected(gs: Harness, bad: str) -> None:
     "good", ["octo-user/pub", "acme/orgpriv", "Octo-User/Pub", "a/b.c_d-e", "x/.github"]
 )
 def test_valid_apply_value_starts(gs: Harness, good: str) -> None:
-    """REQ-013: a valid OWNER/REPO value starts the run, covering that repo alone."""
+    """REQ-015: a valid OWNER/REPO value starts the run, covering that repo alone."""
     fake = FakeGitHub()
     r = gs.run(["--apply", good], fake)
     assert r.rc in (0, 1)
@@ -119,7 +129,7 @@ def test_valid_apply_value_starts(gs: Harness, good: str) -> None:
 
 
 def test_existing_rulesets_updated_by_name(gs: Harness) -> None:
-    """REQ-014: rulesets with the managed names are PUT by id, never added again."""
+    """REQ-016: rulesets with the managed names are PUT by id, never added again."""
     rulesets = [
         {"id": 7, "name": "default-branch", "target": "branch"},
         {"id": 8, "name": "tags", "target": "tag"},
@@ -135,7 +145,7 @@ def test_existing_rulesets_updated_by_name(gs: Harness) -> None:
 def test_each_ruleset_put_carries_its_own_ruleset(
     gs: Harness, ids: tuple[int, int]
 ) -> None:
-    """REQ-014: each PUT to /rulesets/{id} carries the ruleset of that id's name."""
+    """REQ-016: each PUT to /rulesets/{id} carries the ruleset of that id's name."""
     branch, tag = ids
     rulesets = [
         {"id": tag, "name": "tags", "target": "tag"},
@@ -185,7 +195,7 @@ def labelled(r: Run) -> dict[str, list[tuple[str, str, list[str]]]]:
 def test_failed_read_fails_only_its_check(
     gs: Harness, argv: list[str], rx: str, entity: str, label: str
 ) -> None:
-    """REQ-015: a failed read fails only its line or step; later lines still print."""
+    """REQ-020: a failed read fails only its line or step; later lines still print."""
     good = {WORKFLOW: dict(wanted.WORKFLOW_PERMISSIONS())}
     base = labelled(gs.run(argv, FakeGitHub(routes=good)))
     r = gs.run(argv, FakeGitHub(routes=good, fail=[("GET", rx)]))
@@ -205,7 +215,7 @@ def test_failed_read_fails_only_its_check(
 
 
 def test_failed_org_write_next_step_still_applied(gs: Harness) -> None:
-    """REQ-015: when one org write fails in --apply, the next org step still runs."""
+    """REQ-020: when one org write fails in --apply, the next org step still runs."""
     fake = FakeGitHub(fail=[("PATCH", r"^/orgs/acme$")])
     r = gs.run(["--apply"], fake)
     org_writes = [(m, p) for m, p, _ in fake.writes() if p.startswith("/orgs/acme")]
@@ -216,7 +226,7 @@ def test_failed_org_write_next_step_still_applied(gs: Harness) -> None:
 
 
 def test_fork_with_failed_actions_step_gets_its_other_checks(gs: Harness) -> None:
-    """REQ-015, REQ-005: a fork whose Actions step fails still gets the rest."""
+    """REQ-020, REQ-007: a fork whose Actions step fails still gets the rest."""
     perms = r"^/repos/octo-user/forked/actions/permissions$"
     r = gs.run(["--apply"], FakeGitHub(fail=[(None, perms)]))
     assert r.one("octo-user/forked", "Actions permissions")[1] == "✘"
@@ -232,7 +242,7 @@ def test_fork_with_failed_actions_step_gets_its_other_checks(gs: Harness) -> Non
         (r"^/repos/octo-user/priv$", ["octo-user/pub", ORG, "acme/orgpub"]),
         (r"^/repos/octo-user/forked$", ["octo-user/old", ORG, "acme/orgpub"]),
         (r"^/repos/octo-user/priv/languages$", ["octo-user/pub", ORG]),
-        (r"^/user/repos", [ORG, "acme/orgpub", "acme/orgfork"]),
+        (r"^/user/repos\?", [ORG, "acme/orgpub", "acme/orgfork"]),
         (r"^/orgs/acme/repos", [ORG]),
         (r"^/orgs/acme$", ["acme/orgpub"]),
         (r"^/user/memberships/orgs", ["octo-user/pub"]),
@@ -240,7 +250,7 @@ def test_fork_with_failed_actions_step_gets_its_other_checks(gs: Harness) -> Non
     ],
 )
 def test_failed_read_run_carries_on(gs: Harness, rx: str, later: list[str]) -> None:
-    """REQ-015: whichever repo, fork, owner or list read fails, later ones still run."""
+    """REQ-020: whichever repo, fork, owner or list read fails, later ones still run."""
     r = gs.run([], FakeGitHub(fail=[("GET", rx)]))
     assert set(later) <= set(r.lines)
     assert "✘" in {i[1] for items in r.lines.values() for i in items}
@@ -258,7 +268,7 @@ def test_failed_read_run_carries_on(gs: Harness, rx: str, later: list[str]) -> N
 def test_failed_write_fails_only_its_step(
     gs: Harness, method: str, rx: str, entity: str, label: str
 ) -> None:
-    """REQ-015: a failed write during --apply fails its line; the run carries on."""
+    """REQ-020: a failed write during --apply fails its line; the run carries on."""
     r = gs.run(["--apply"], FakeGitHub(fail=[(method, rx)]))
     assert r.one(entity, label)[1] == "✘"
     assert "acme/orgpub" in r.lines
@@ -278,7 +288,7 @@ def test_failed_write_fails_only_its_step(
     ids=["url", "timeout", "disconnect", "incomplete", "reset", "not-json"],
 )
 def test_transport_error_fails_only_its_check(gs: Harness, error: Any) -> None:
-    """REQ-015: a network error, timeout or non-JSON answer fails only its own line."""
+    """REQ-020: a network error, timeout or non-JSON answer fails only its own line."""
     hooks = r"^/repos/octo-user/pub/hooks"
     fake = FakeGitHub()
     gs.wire(lambda token: fake)
@@ -298,7 +308,7 @@ def test_transport_error_fails_only_its_check(gs: Harness, error: Any) -> None:
 
 
 def test_unreadable_ruleset_without_ci_run_fails_the_step(gs: Harness) -> None:
-    """REQ-015: no completed ci run and unreadable rulesets fail the ruleset step."""
+    """REQ-020: no completed ci run and unreadable rulesets fail the ruleset step."""
     runs = r"^/repos/octo-user/pub/actions/workflows/ci\.yml/runs"
     fake = FakeGitHub(
         routes={runs: {"total_count": 0, "workflow_runs": []}},
@@ -316,7 +326,7 @@ def test_unreadable_ruleset_without_ci_run_fails_the_step(gs: Harness) -> None:
     [([], r"^/user$"), (["--apply", "octo-user/pub"], r"^/repos/octo-user/pub$")],
 )
 def test_unreadable_start_fails_cleanly(gs: Harness, argv: list[str], rx: str) -> None:
-    """REQ-015: an unreadable account or target repo fails a line, writes the report."""
+    """REQ-020: an unreadable account or target repo fails a line, writes the report."""
     r = gs.run(argv, FakeGitHub(fail=[("GET", rx)]))
     assert "[✘]" in r.text
     assert gs.reports
@@ -324,7 +334,7 @@ def test_unreadable_start_fails_cleanly(gs: Harness, argv: list[str], rx: str) -
 
 
 def test_failed_write_mid_repo_later_steps_still_applied(gs: Harness) -> None:
-    """REQ-015: a write that fails early in a repo doesn't stop its later steps."""
+    """REQ-020: a write that fails early in a repo doesn't stop its later steps."""
     early = r"^/repos/octo-user/priv/immutable-releases$"
     fake = FakeGitHub(fail=[("PUT", early)])
     r = gs.run(["--apply", "octo-user/priv"], fake)
