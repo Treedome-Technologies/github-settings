@@ -265,7 +265,7 @@ def check_with_app(
     The CI run: checks each installation's owner and the repos it can see,
     read-only unless apply is given (allowed by the policy's allow_ci_apply).
     An app can't read account settings, so a personal account gets a skip
-    line for each of them instead (REQ-027).
+    line for each of them instead (REQ-021).
 
     Args:
         pairs (list[tuple[str, str]]): (owner, installation token).
@@ -504,7 +504,7 @@ def check_api() -> int:
 
     Compares GitHub's published REST API description and GraphQL schema with
     the committed snapshots, and logs every endpoint, field and input field
-    added or gone as a failed line (REQ-030, REQ-031).
+    added or gone as a failed line (REQ-026).
 
     Returns:
         int: 0 if they agree, 1 otherwise.
@@ -539,7 +539,7 @@ def update_api_snapshot() -> int:
     update_api_snapshot
 
     Rewrites the committed REST and GraphQL snapshots from GitHub's published
-    REST API description and GraphQL schema (REQ-032).
+    REST API description and GraphQL schema (REQ-027).
 
     Returns:
         int: 0 if they were rewritten, 1 otherwise.

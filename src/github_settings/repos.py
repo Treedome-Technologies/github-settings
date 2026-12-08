@@ -297,7 +297,7 @@ def plan(
     SETTINGS.md's "Applies to": an org's private repos get their Actions
     policy from the org, and an org's repos get Dependabot, secret scanning,
     CodeQL and private vulnerability reporting from the org's code security
-    configuration (REQ-020).
+    configuration (REQ-019).
 
     Args:
         owner (str): The repo owner (user or org).
@@ -690,7 +690,7 @@ def current_extras(
     try:
         ruleset = find_ruleset(api, base)
     except ApiError as err:
-        # 404: no ruleset yet; a plan refusal (REQ-005): the ruleset step
+        # 404: no ruleset yet; a plan refusal (REQ-004): the ruleset step
         # itself becomes a plan skip. Any other error must fail the ruleset
         # step, not quietly drop the repo's own required checks.
         if err.status == 404 or plan_limit(err):
@@ -845,7 +845,7 @@ def attach_skip(api: Api, base: str, info: dict[str, Any]) -> None:
     attach_skip
 
     Leaves a repo out of the configuration attachment where GitHub would
-    refuse it (REQ-019): an archived repo, and a private repo of an org whose
+    refuse it (REQ-018): an archived repo, and a private repo of an org whose
     plan is Free while the policy's configuration has paid features. An org
     plan the token can't see leaves the repo in.
 

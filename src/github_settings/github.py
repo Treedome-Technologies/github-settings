@@ -39,10 +39,11 @@ API_VERSION = "2022-11-28"
 FORBIDDEN_KEYS = {"private", "visibility", "archived"}
 
 # GitHub's GraphQL endpoint, used only for settings the REST API can't read or
-# change (REQ-022). A request to it is a POST of one of the tool's own
-# documents below, matched exactly; every value goes in the variables, never
+# change (architecture.md → GraphQL only where REST can't). A request to it is
+# a POST of one of the tool's own documents below, matched exactly; every value
+# goes in the variables, never
 # into the text. A check sends only the queries, --apply also the mutation
-# (REQ-042).
+# (REQ-012).
 GRAPHQL_PATH = "/graphql"
 REPO_QUERY = """
 query($owner: String!, $name: String!) {
@@ -129,7 +130,7 @@ QUERIES = frozenset(
 # The only HTTP methods ever sent, spelled exactly.
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 # The only keys REPO_MUTATION's input may hold: the repo's ID and the settings
-# REST can't change (REQ-022).
+# REST can't change.
 MUTATION_INPUT = {
     "repositoryId",
     "issueCreationPolicy",
@@ -137,7 +138,7 @@ MUTATION_INPUT = {
     "hasDiscussionsEnabled",
 }
 
-# How GitHub refuses a feature the account's or org's plan lacks (REQ-005), per
+# How GitHub refuses a feature the account's or org's plan lacks (REQ-004), per
 # endpoint template: (status, message, what the plan needs). A refusal matches
 # only with that exact status and message; a bare "Not Found" is listed only
 # for the org endpoints that answer a plan limit that way. Seen with a
@@ -252,7 +253,7 @@ MEANINGS = {
 }
 
 # The one line for an account, org or repo whose preferences the policy leaves
-# out (check_preferences = false, REQ-007).
+# out (check_preferences = false, REQ-006).
 PREFERENCES_OFF = "preferences: left out by the policy (check_preferences)"
 
 # Headings that start an owner (an account or org, or the GitHub API sections);
@@ -632,7 +633,8 @@ def change_refused(method: str, path: str, body: Any) -> str:
     change_refused
 
     Finds why a request would rename, transfer or delete something, or would
-    change more through updateRepository than REQ-022 allows. A repo itself
+    change more through updateRepository than the settings REST can't
+    change. A repo itself
     is /repos/OWNER/REPO or /repositories/ID, an org itself /orgs/ORG or
     /organizations/ID; a transfer is any request to /repos/OWNER/REPO/transfer.
     A GET changes nothing (make_api refuses one with a body).
@@ -671,7 +673,7 @@ def change_refused(method: str, path: str, body: Any) -> str:
             and variables.keys() == {"input"}
             and given.keys() <= MUTATION_INPUT
         ):
-            return "updateRepository takes only the repo's ID and REQ-022's settings"
+            return "updateRepository takes only the repo's ID and non-REST settings"
     return ""
 
 
@@ -778,7 +780,7 @@ def naming_paths(api: Api) -> Api:
     naming_paths
 
     Wraps an API function so every ApiError it raises names its request
-    path, which the plan-limit table (REQ-005) matches on.
+    path, which the plan-limit table (REQ-004) matches on.
 
     Args:
         api (callable): An API function.
@@ -1206,7 +1208,7 @@ def run_audits(audits: Iterable[Audit], skip: Iterable[str] = ()) -> bool:
     Runs read-only checks and logs each: a check passes when it finds
     nothing wrong, and fails with what it found. A check the policy's
     skip_checks names, one that raises Skip, and one GitHub refuses for the
-    plan (REQ-005) get a skip line instead.
+    plan (REQ-004) get a skip line instead.
 
     Args:
         audits (list[tuple[str, callable]]): (label, check).
@@ -1254,7 +1256,7 @@ def run_steps(
 
     Checks, or applies, each planned setting and logs it. A SKIP step only
     prints its skip line; a step the policy's skip_checks names, one that
-    raises Skip, and one GitHub refuses for the plan (REQ-005) get a skip
+    raises Skip, and one GitHub refuses for the plan (REQ-004) get a skip
     line; a step whose wanted value couldn't be read fails without running.
 
     Args:
@@ -1308,7 +1310,7 @@ def preferences(run: Callable[[], bool]) -> bool:
     preferences
 
     Logs the Preferences section: its checks, or with check_preferences
-    false, only one line saying they're left out, reading nothing (REQ-007).
+    false, only one line saying they're left out, reading nothing (REQ-006).
 
     Args:
         run (callable): Runs the preference steps and checks; returns whether

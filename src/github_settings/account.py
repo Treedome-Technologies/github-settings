@@ -43,7 +43,7 @@ PROFILE_LABEL = "profile (Settings → Public profile)"
 
 # Why the app run checks no account setting: an app's installation token
 # can't read them, and a user token that could would hold the owner's account
-# in CI (REQ-027).
+# in CI (REQ-021).
 APP_SKIP = "checked by the terminal run (app tokens can't read account settings)"
 
 ######################################################################################
@@ -355,7 +355,7 @@ def app_account(owner: str) -> None:
     app_account
 
     Logs the personal account in the app run: a skip line naming each check,
-    since app tokens can't read account settings (REQ-027).
+    since app tokens can't read account settings (REQ-021).
 
     Args:
         owner (str): The account's login.

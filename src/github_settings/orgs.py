@@ -80,7 +80,7 @@ DEPENDABOT_DEFAULT_SKIP = (
     "needs GitHub Enterprise Cloud (GitHub's answer has no default_level)"
 )
 # Org settings GitHub answers on any plan though their pages exist only on
-# some (REQ-005): dependency insights on Free and Team, and the Copilot
+# some (REQ-004): dependency insights on Free and Team, and the Copilot
 # policies while seat management is "unconfigured" (probe, 2026-12-07).
 INSIGHTS_KEY = "members_can_view_dependency_insights"
 INSIGHTS_PLANS = ("free", "team")
@@ -109,7 +109,7 @@ BUDGET_NEW = {
 }
 
 # The enforcement the org's code security configuration keeps, so repos can't
-# override it (REQ-019).
+# override it (REQ-018).
 ENFORCED = {"enforcement": "enforced"}
 
 # Browser-only org settings (the policy's [org.manual_settings]) that aren't
@@ -173,7 +173,7 @@ def manual_problems(key: str, want: Any, org: dict[str, Any]) -> list[str]:
     manual_problems
 
     Compares one browser-only org setting with the policy. Dependency
-    insights skip on the plans whose pages don't offer them (REQ-005).
+    insights skip on the plans whose pages don't offer them (REQ-004).
 
     Args:
         key (str): The setting's key in GET /orgs/ORG.
@@ -197,7 +197,7 @@ def copilot_policy_problems(billing: Any, want: dict[str, Any]) -> list[str]:
 
     Compares the org's Copilot policies with the policy; while seat
     management is "unconfigured" the org has no Copilot Business, and the
-    Policies page isn't shown (REQ-005).
+    Policies page isn't shown (REQ-004).
 
     Args:
         billing (dict): The GET /orgs/ORG/copilot/billing answer.
@@ -620,7 +620,7 @@ def apply_configuration(api: Api, org: str) -> list[str]:
 
     Creates the org's code security configuration when it's missing, updates
     the fields that differ, keeps it enforced, and makes it the default for
-    the new repos the policy names (REQ-018, REQ-019). Repos attach to it in
+    the new repos the policy names (REQ-017, REQ-018). Repos attach to it in
     their own step.
 
     Args:
@@ -704,7 +704,7 @@ def apply_dependabot(api: Api, path: str, body: dict[str, Any]) -> list[str]:
     ]
     if remove:
         api("PATCH", path, {"repository_ids_to_remove": remove})
-    # Last: below Enterprise Cloud GitHub refuses it (a plan skip, REQ-005),
+    # Last: below Enterprise Cloud GitHub refuses it (a plan skip, REQ-004),
     # and the repos above are still trimmed.
     api("PUT", f"{path}/default-level", body)
     return []
