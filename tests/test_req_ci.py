@@ -180,6 +180,59 @@ def test_ci_skips_what_needs_write_access_to_read(
     assert r.one(entity, label)[1] == "-"
 
 
+ORG_CODESPACES = r"^/orgs/acme/codespaces/secrets"
+ORG_SECRETS = "secrets (Actions, Dependabot, Codespaces, Agents): only allowed_secrets"
+REACH_LINE = "secrets and variables reaching selected repos"
+EVIL = {"total_count": 1, "secrets": [{"name": "EVIL", "visibility": "all"}]}
+
+
+def test_ci_leaves_out_org_codespaces_secrets(gs: Harness) -> None:
+    """REQ-021: GitHub Apps can't read an org's Codespaces secrets, so --ci leaves
+    that list out of both org secrets lines and never asks for it."""
+    r = gs.run(["--ci"], make_api=gs.ci())
+    asked = [
+        c[1]
+        for f in gs.fakes.values()
+        for c in f.calls
+        if re.search(ORG_CODESPACES, c[1])
+    ]
+    assert asked == []
+    assert r.one(ORG, ORG_SECRETS)[1] == "✔"
+    assert r.one(ORG, REACH_LINE)[1] == "✔"
+
+
+@pytest.mark.parametrize("kind", ["actions", "dependabot", "agents"])
+def test_ci_still_checks_the_org_secrets_apps_can_read(gs: Harness, kind: str) -> None:
+    """REQ-021: with the Codespaces list left out, --ci still checks the org's
+    other secrets: an unlisted one fails."""
+
+    def world(owner: str) -> FakeGitHub:
+        fake = FakeGitHub(
+            installation=owner, routes={rf"^/orgs/acme/{kind}/secrets(\?|$)": EVIL}
+        )
+        fake.agent_repos = "all"  # Agents lists exist only while the agent is on
+        return fake
+
+    r = gs.run(["--ci"], make_api=gs.ci(world=world))
+    assert r.one(ORG, ORG_SECRETS)[1] == "✘"
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [(EVIL, "unlisted"), (ApiError(404, "Not Found"), "404")],
+)
+def test_terminal_run_reads_org_codespaces_secrets(
+    gs: Harness, answer: Any, why: str
+) -> None:
+    """REQ-020: the terminal run reads the org's Codespaces secrets: an unlisted
+    one fails the org secrets line, and so does a 404."""
+    ok = FakeGitHub()
+    assert gs.run([], ok).one(ORG, ORG_SECRETS)[1] == "✔"
+    assert [c for c in ok.calls if re.search(ORG_CODESPACES, c[1])]
+    r = gs.run([], FakeGitHub(routes={rf"{ORG_CODESPACES}(\?|$)": answer}))
+    assert r.one(ORG, ORG_SECRETS)[1] == "✘", why
+
+
 PROPERTY_APPS = "/orgs/acme/properties/installations"
 
 

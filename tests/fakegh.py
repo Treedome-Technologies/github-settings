@@ -237,6 +237,13 @@ def org_level(key: str) -> Answer:
     return answer
 
 
+def org_codespaces_secrets(fake: FakeGitHub, path: str) -> Any:
+    """An org's Codespaces secrets: GitHub Apps can't read them (GitHub's 404)."""
+    if fake.installation is not None:
+        raise ApiError(404, "Not Found")
+    return {"total_count": 0, "secrets": []}
+
+
 def code_quality(state: str) -> Answer:
     """Code quality: not available on personal repos (GitHub's 404)."""
 
@@ -434,6 +441,7 @@ def defaults_table() -> list[tuple[str, Answer]]:
         (rf"{o}/actions/oidc/customization/properties/repo$", const([])),
         (rf"{o}/interaction-limits/pulls/creation-cap$", const(op["pr_creation_cap"])),
         (rf"{o}/actions/policies$", const({"total_count": 0, "policies": []})),
+        (rf"{o}/codespaces/secrets$", org_codespaces_secrets),
         (rf"{o}/actions/permissions/repositories$", refuse(409, "Conflict")),
         (rf"{o}/actions/runners$", const({"total_count": 0, "runners": []})),
         (
