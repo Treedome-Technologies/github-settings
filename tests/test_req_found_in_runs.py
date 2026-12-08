@@ -407,7 +407,7 @@ def test_apply_sends_only_the_differing_repo_setting(gs: Harness) -> None:
     assert sent_keys(fake, "/repos/octo-user/pub") == {key}
 
 
-# Org settings GitHub refuses to app tokens over GraphQL (daily check, 2026-12-08)
+# Org settings GitHub refuses to app tokens over GraphQL
 
 DOMAINS = "verified and approved domains: only allowed_domains"
 IP_ALLOW = "IP allow lists: off, or only allowed_ip_entries"
