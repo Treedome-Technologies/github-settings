@@ -31,12 +31,12 @@ A command-line tool: `cli` loads and validates the policy file, asks for the tok
 7. Each GET answer's fields are checked against the REST snapshot; unknown ones fail under **GitHub API** at the end of the run (REQ-025).
 8. `write_report` fills the template with `RESULTS` as JSON, and the run prints its path.
 
-`--check-api` and `--update-api-snapshot` skip all of that: they download the description and the schema, build both snapshots, and compare them with, or write them to, the committed files (REQ-026 to REQ-027).
+`--check-api` and `--update-api-snapshot` skip all of that: they download the description and the schema, build both snapshots, and compare them with, or write them to, the committed files (REQ-026 and REQ-027).
 
 ## Trust boundaries and threat model
 | Boundary | Untrusted input | Threats | Mitigation |
 |---|---|---|---|
-| Terminal | Token, arguments | Token leaked to disk or logs; a crafted repo name reshaping API paths | Hidden prompt, memory only, terminal required (REQ-032 to REQ-033); OWNER/REPO validation (REQ-015) |
+| Terminal | Token, arguments | Token leaked to disk or logs; a crafted repo name reshaping API paths | Hidden prompt, memory only, terminal required (REQ-032 and REQ-033); OWNER/REPO validation (REQ-015) |
 | Policy file | Every wanted value and switch | A typo or stale key silently changing nothing, or changing the wrong thing; values sent to GitHub | Strict validation against the example before any request: missing, unknown and mistyped keys refuse the run (REQ-028); override names must be OWNER/REPO, and skip_checks must name a check; values only ever go in request bodies, which the visibility guard still checks |
 | GitHub API | Every response | A name or path from GitHub sending the token elsewhere; an accidental visibility, archive, rename, transfer or delete | Host guard (REQ-031); change guard (REQ-034): no visibility or archive keys in any body or GraphQL variables, no `name` in a repo's PATCH, no DELETE of a repo or org, no repo transfer, only the five standard methods; branch, environment, secret and budget names URL-quoted |
 | GitHub GraphQL API | Answers and errors; names in variables | A check sending a mutation; a mutation renaming, archiving or changing visibility; a name reshaping the query; an error read as success | Only the tool's fixed documents (`QUERIES`), every value in variables, any other document refused (REQ-034); queries always, the repo mutation only with `--apply` (REQ-012), its input limited to the repo's ID and the settings REST can't change (REQ-034); a GET never has a body or goes to `/graphql` (REQ-012); `errors` or missing `data` fails the line (REQ-020) |
