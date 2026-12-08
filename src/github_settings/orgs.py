@@ -922,7 +922,8 @@ def secret_repos(api: Api, base: str) -> list[str]:
     Lists, for each org secret and variable shared with selected repos,
     which repos those are; a failed read of those repos fails the check.
     Agents lists aren't read while the org's cloud agent is off
-    (agents_off).
+    (agents_off), nor the Codespaces list in the app run (GitHub Apps
+    can't read it).
 
     Args:
         api (callable): The API function from make_api.
@@ -934,6 +935,8 @@ def secret_repos(api: Api, base: str) -> list[str]:
     found = []
     for kind, key in SECRET_KINDS:
         if kind.startswith("agents/") and agents_off(api, base.split("/")[2]):
+            continue
+        if kind.startswith("codespaces/") and RUN["app"]:
             continue
         listing = api("GET", f"{base}/{kind}?per_page=100") or {}
         for entry in listing.get(key, []):
@@ -1212,6 +1215,7 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
                 [
                     n
                     for kind in ("actions", "dependabot", "codespaces", "agents")
+                    if kind != "codespaces" or not RUN["app"]
                     if kind != "agents" or not agents_off(api, org)
                     for n in secret_names(api, f"{base}/{kind}/secrets")
                 ],
