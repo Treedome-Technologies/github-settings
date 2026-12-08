@@ -1030,8 +1030,7 @@ def secret_names(api: Api, path: str) -> list[str]:
     secret_names
 
     Lists the names (never values) of an Actions, Dependabot, Codespaces or
-    Agents secrets endpoint. Codespaces answers 404 where it isn't available,
-    which means there are none.
+    Agents secrets endpoint.
 
     Args:
         api (callable): The API function from make_api.
@@ -1040,12 +1039,7 @@ def secret_names(api: Api, path: str) -> list[str]:
     Returns:
         list[str]: Secret names.
     """
-    try:
-        return listed(api, path, "secrets")
-    except ApiError as err:
-        if err.status == 404 and path.endswith("/codespaces/secrets"):
-            return []
-        raise
+    return listed(api, path, "secrets")
 
 
 def variable_names(api: Api, path: str) -> list[str]:

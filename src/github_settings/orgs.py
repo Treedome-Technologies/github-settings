@@ -922,8 +922,8 @@ def secret_repos(api: Api, base: str) -> list[str]:
 
     Lists, for each org secret and variable shared with selected repos,
     which repos those are; a failed read of those repos fails the check.
-    GitHub answers 404 where the org has no Codespaces; Agents lists aren't
-    read while the org's cloud agent is off (agents_off).
+    Agents lists aren't read while the org's cloud agent is off
+    (agents_off).
 
     Args:
         api (callable): The API function from make_api.
@@ -936,12 +936,7 @@ def secret_repos(api: Api, base: str) -> list[str]:
     for kind, key in SECRET_KINDS:
         if kind.startswith("agents/") and agents_off(api, base.split("/")[2]):
             continue
-        try:
-            listing = api("GET", f"{base}/{kind}?per_page=100") or {}
-        except ApiError as err:
-            if err.status == 404 and kind == "codespaces/secrets":
-                continue
-            raise
+        listing = api("GET", f"{base}/{kind}?per_page=100") or {}
         for entry in listing.get(key, []):
             if entry.get("visibility") != "selected":
                 continue
@@ -1321,27 +1316,33 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
         ),
         (
             "verified and approved domains: only allowed_domains",
-            lambda: unexpected(
-                connection(
-                    org_node(api, ORG_DOMAINS_QUERY, org).get("domains"), "domain"
-                ),
-                pol["allowed_domains"],
+            # GitHub refuses this and the next two GraphQL reads to app tokens,
+            # even with Administration read (daily check, 2026-12-08).
+            terminal_only(
+                lambda: unexpected(
+                    connection(
+                        org_node(api, ORG_DOMAINS_QUERY, org).get("domains"), "domain"
+                    ),
+                    pol["allowed_domains"],
+                )
             ),
         ),
         (
             "IP allow lists: off, or only allowed_ip_entries",
-            lambda: ip_allow_list_problems(api, org),
+            terminal_only(lambda: ip_allow_list_problems(api, org)),
         ),
         (
             "email notification restriction",
-            lambda: diff(
-                {"notification_restriction": pol["notification_restriction"]},
-                {
-                    "notification_restriction": org_node(
-                        api, ORG_NOTIFICATION_QUERY, org
-                    ).get("notificationDeliveryRestrictionEnabledSetting")
-                    == "ENABLED"
-                },
+            terminal_only(
+                lambda: diff(
+                    {"notification_restriction": pol["notification_restriction"]},
+                    {
+                        "notification_restriction": org_node(
+                            api, ORG_NOTIFICATION_QUERY, org
+                        ).get("notificationDeliveryRestrictionEnabledSetting")
+                        == "ENABLED"
+                    },
+                )
             ),
         ),
         (

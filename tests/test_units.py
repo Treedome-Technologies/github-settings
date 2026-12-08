@@ -75,15 +75,15 @@ def test_paged_reads_every_page() -> None:
     assert len(github.names(api, "/x?per_page=100")) == 101
 
 
-def test_secret_names_missing_codespaces_means_none() -> None:
-    """Codespaces secrets answer 404 where Codespaces isn't available."""
+def test_secret_names_404_fails_like_any_refusal() -> None:
+    """REQ-020: a 404 on any secrets list, Codespaces' included, fails."""
 
     def api(method: str, path: str, body: Any = None) -> Any:
         raise ApiError(404, "Not Found")
 
-    assert github.secret_names(api, "/repos/o/r/codespaces/secrets") == []
-    with pytest.raises(ApiError):
-        github.secret_names(api, "/repos/o/r/actions/secrets")
+    for kind in ("codespaces", "actions"):
+        with pytest.raises(ApiError):
+            github.secret_names(api, f"/repos/o/r/{kind}/secrets")
 
 
 def test_limit_found_describes_a_limit() -> None:
@@ -833,13 +833,10 @@ def test_ip_allow_list_entries_checked_only_when_on() -> None:
 
 def test_org_secret_repos_for_selected_secrets() -> None:
     """REQ-008, REQ-020: secrets and variables shared with selected repos name
-    them; Codespaces' 404 means the org has none, and any other refusal (a 409
-    included) fails."""
+    them; any refusal (a Codespaces 404 or a 409 included) fails."""
     base = "/orgs/o"
 
     def api(method: str, path: str, body: Any = None) -> Any:
-        if path.startswith(f"{base}/codespaces/secrets"):
-            raise ApiError(404, "Not Found")
         if path == f"{base}/actions/secrets?per_page=100":
             return {
                 "secrets": [
@@ -866,7 +863,7 @@ def test_org_secret_repos_for_selected_secrets() -> None:
         return call
 
     for status, where in (
-        (500, "/codespaces/"),
+        (404, "/codespaces/"),
         (500, "/A%20B/"),
         (409, "/actions/variables/V/"),
     ):
