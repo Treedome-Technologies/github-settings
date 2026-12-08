@@ -1,4 +1,4 @@
-"""Requirement tests REQ-018..REQ-020: the org's code security configuration."""
+"""Requirement tests REQ-017..REQ-019: the org's code security configuration."""
 
 from typing import Any
 
@@ -41,7 +41,7 @@ def missing() -> FakeGitHub:
 
 
 def test_default_world_passes(gs: Harness) -> None:
-    """REQ-018, REQ-019, REQ-020: the policy's configuration, enforced, default
+    """REQ-017, REQ-018, REQ-019: the policy's configuration, enforced, default
     and attached to every org repo, passes on the org and each org repo that
     isn't archived; the archived one fails nothing."""
     r = gs.run([], FakeGitHub())
@@ -53,7 +53,7 @@ def test_default_world_passes(gs: Harness) -> None:
 
 
 def test_missing_configuration_created_by_apply(gs: Harness) -> None:
-    """REQ-018: --apply creates the configuration the policy names, as it says."""
+    """REQ-017: --apply creates the configuration the policy names, as it says."""
     fake = missing()
     gs.run(["--apply"], fake)
     posts = [b for m, p, b in fake.writes() if (m, p) == ("POST", CONFIGS)]
@@ -74,7 +74,7 @@ def test_missing_configuration_created_by_apply(gs: Harness) -> None:
     ids=["secret-scanning", "description", "two-fields"],
 )
 def test_drifted_fields_changed_in_place(gs: Harness, drift: dict[str, str]) -> None:
-    """REQ-018: each field that differs is changed on the existing configuration,
+    """REQ-017: each field that differs is changed on the existing configuration,
     which a check fails until then."""
     fake = FakeGitHub(configs=[global_config(), policy_config(drift)])
     assert gs.run([], fake).one(ORG, LABEL)[1] == "✘"
@@ -91,7 +91,7 @@ def test_drifted_fields_changed_in_place(gs: Harness, drift: dict[str, str]) -> 
 
 
 def test_configuration_kept_enforced(gs: Harness) -> None:
-    """REQ-019: an unenforced configuration fails a check and --apply enforces it."""
+    """REQ-018: an unenforced configuration fails a check and --apply enforces it."""
     unenforced = policy_config({"enforcement": "unenforced"})
     fake = FakeGitHub(configs=[global_config(), unenforced])
     assert gs.run([], fake).one(ORG, LABEL)[1] == "✘"
@@ -108,7 +108,7 @@ def test_configuration_kept_enforced(gs: Harness) -> None:
 def test_configuration_kept_the_default_for_new_repos(
     gs: Harness, defaults: dict[int, str]
 ) -> None:
-    """REQ-019: a check fails unless the configuration is the default for the
+    """REQ-018: a check fails unless the configuration is the default for the
     policy's new repos; --apply makes it so."""
     fake = FakeGitHub(defaults=defaults)
     assert gs.run([], fake).one(ORG, LABEL)[1] == "✘"
@@ -133,7 +133,7 @@ def test_configuration_kept_the_default_for_new_repos(
     ids=["none", "some", "githubs-own"],
 )
 def test_every_org_repo_attached(gs: Harness, attached: dict[str, int]) -> None:
-    """REQ-019, REQ-020: an org repo without the configuration fails its line;
+    """REQ-018, REQ-019: an org repo without the configuration fails its line;
     --apply attaches the configuration to every org repo it covers."""
     fake = FakeGitHub(attached=dict(attached))
     r = gs.run([], fake)
@@ -149,7 +149,7 @@ def test_every_org_repo_attached(gs: Harness, attached: dict[str, int]) -> None:
 
 
 def test_created_configuration_made_default_and_attached(gs: Harness) -> None:
-    """REQ-018, REQ-019: a configuration --apply creates is also made the default
+    """REQ-017, REQ-018: a configuration --apply creates is also made the default
     and attached, in the same run."""
     fake = missing()
     gs.run(["--apply"], fake)
@@ -165,7 +165,7 @@ def test_created_configuration_made_default_and_attached(gs: Harness) -> None:
 
 @pytest.mark.parametrize("ci", [False, True])
 def test_nothing_changed_without_apply(gs: Harness, ci: bool) -> None:
-    """REQ-013, REQ-018, REQ-019: without --apply nothing is created, changed,
+    """REQ-012, REQ-017, REQ-018: without --apply nothing is created, changed,
     made default or attached; the lines fail instead."""
     if ci:
         make = gs.ci(world=lambda owner: missing_for(owner))
@@ -221,7 +221,7 @@ def off_world() -> FakeGitHub:
 def test_org_repo_security_not_changed_on_the_repo(
     gs: Harness, argv: list[str]
 ) -> None:
-    """REQ-020: --apply changes no setting the configuration sets on an org repo
+    """REQ-019: --apply changes no setting the configuration sets on an org repo
     itself; a personal repo keeps its own settings and gets them."""
     fake = off_world()
     gs.run(argv, fake)
@@ -238,7 +238,7 @@ def test_org_repo_security_not_changed_on_the_repo(
 
 
 def test_org_repo_checked_through_the_configuration(gs: Harness) -> None:
-    """REQ-020: an org repo's security settings are checked through the
+    """REQ-019: an org repo's security settings are checked through the
     configuration and its attachment, not as settings of the repo."""
     r = gs.run([], off_world())
     labels = ("Dependabot alerts", "Dependabot security updates", "CodeQL default")
@@ -250,7 +250,7 @@ def test_org_repo_checked_through_the_configuration(gs: Harness) -> None:
 
 
 def test_personal_repos_have_no_configuration_line(gs: Harness) -> None:
-    """REQ-020: personal repos have no configurations; they keep their own lines."""
+    """REQ-019: personal repos have no configurations; they keep their own lines."""
     r = gs.run([], FakeGitHub())
     for name in ("octo-user/pub", "octo-user/priv"):
         assert not [i for i in r.lines[name] if i[2].startswith(LABEL)], name
@@ -258,7 +258,7 @@ def test_personal_repos_have_no_configuration_line(gs: Harness) -> None:
 
 
 def test_repo_attached_elsewhere_fails(gs: Harness) -> None:
-    """REQ-020: an org repo attached to another configuration fails its line."""
+    """REQ-019: an org repo attached to another configuration fails its line."""
     fake = FakeGitHub()
     fake.attached["acme/orgpub"] = GLOBAL_CONFIG_ID
     r = gs.run([], fake)
@@ -267,7 +267,7 @@ def test_repo_attached_elsewhere_fails(gs: Harness) -> None:
 
 
 def test_new_org_repo_is_attached(gs: Harness) -> None:
-    """REQ-019: a repo new to the org, not yet attached, is attached by --apply."""
+    """REQ-018: a repo new to the org, not yet attached, is attached by --apply."""
     fake = FakeGitHub()
     fake.repos[ORG].append(repo("acme/fresh"))
     gs.run(["--apply"], fake)
@@ -275,7 +275,7 @@ def test_new_org_repo_is_attached(gs: Harness) -> None:
 
 
 def test_archived_org_repos_never_attached(gs: Harness) -> None:
-    """REQ-019, REQ-012: --apply attaches the configuration to every org repo but
+    """REQ-018, REQ-011: --apply attaches the configuration to every org repo but
     the archived ones."""
     fake = FakeGitHub(attached={})
     gs.run(["--apply"], fake)
@@ -285,7 +285,7 @@ def test_archived_org_repos_never_attached(gs: Harness) -> None:
 
 
 def test_free_org_private_repo_not_attached_is_a_plan_skip(gs: Harness) -> None:
-    """REQ-019, REQ-005: on a Free org, with a configuration that has paid
+    """REQ-018, REQ-004: on a Free org, with a configuration that has paid
     features, a check run skips a private repo's missing attachment by plan; a
     public repo's still fails."""
     r = gs.run([], free_plan(attached={}))
@@ -302,7 +302,7 @@ def test_free_org_private_repo_not_attached_is_a_plan_skip(gs: Harness) -> None:
 def test_free_org_private_repo_failed_attachment_is_a_plan_skip(
     gs: Harness, argv: list[str]
 ) -> None:
-    """REQ-019, REQ-005: on a Free org, a private repo whose attachment reads back
+    """REQ-018, REQ-004: on a Free org, a private repo whose attachment reads back
     "failed" is a plan skip, not a failure; a public repo's still fails."""
     fake = free_plan(failed_attach=("acme/orgpriv", "acme/orgpub"))
     r = gs.run(argv, fake)
@@ -314,7 +314,7 @@ def test_free_org_private_repo_failed_attachment_is_a_plan_skip(
 
 
 def test_paid_org_private_repo_not_attached_fails(gs: Harness) -> None:
-    """REQ-019: off the Free plan, a private repo's missing attachment fails."""
+    """REQ-018: off the Free plan, a private repo's missing attachment fails."""
     team = {"login": ORG, "plan": {"name": "team"}}
     fake = FakeGitHub(attached={}, routes={r"^/orgs/acme$": team})
     assert gs.run([], fake).one("acme/orgpriv", LABEL)[1] == "✘"
@@ -322,7 +322,7 @@ def test_paid_org_private_repo_not_attached_fails(gs: Harness) -> None:
 
 @pytest.mark.parametrize("argv", [[], ["--apply"]])
 def test_failed_attachment_fails(gs: Harness, argv: list[str]) -> None:
-    """REQ-019: an attachment GitHub reads back as "failed" fails its repo's line,
+    """REQ-018: an attachment GitHub reads back as "failed" fails its repo's line,
     in a check run and after --apply attaches it."""
     attached: dict[str, int] | None = {} if argv else None
     fake = FakeGitHub(attached=attached, failed_attach=("acme/orgpub",))
@@ -335,7 +335,7 @@ def test_failed_attachment_fails(gs: Harness, argv: list[str]) -> None:
 
 
 def test_attach_error_fails(gs: Harness) -> None:
-    """REQ-005, REQ-021: a 500 on attach isn't a plan limit; the repos it was for
+    """REQ-004, REQ-020: a 500 on attach isn't a plan limit; the repos it was for
     fail and the run exits 1."""
     fake = FakeGitHub(attached={}, fail=[("POST", r"/attach$")])
     r = gs.run(["--apply"], fake)

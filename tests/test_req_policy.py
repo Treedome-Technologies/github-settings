@@ -1,4 +1,4 @@
-"""Requirement tests REQ-008..REQ-012, REQ-014 and REQ-033..REQ-035.
+"""Requirement tests REQ-007..REQ-011, REQ-013 and REQ-028..REQ-030.
 
 The policy file: strict checking, the example, and how its values, layers,
 skips and switches take effect.
@@ -103,7 +103,7 @@ def refused(
     return "\n".join([str(e.value.code), out.out, out.err, logs]), used, prompts
 
 
-# REQ-033 ---------------------------------------------------------------------
+# REQ-028 ---------------------------------------------------------------------
 
 
 def many_offences() -> tuple[dict[str, Any], list[tuple[str, ...]]]:
@@ -143,7 +143,7 @@ def many_offences() -> tuple[dict[str, Any], list[tuple[str, ...]]]:
 def test_every_offending_key_named_before_any_request(
     gs: Harness, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
-    """REQ-033: missing, unknown and mistyped keys are all named; nothing is sent."""
+    """REQ-028: missing, unknown and mistyped keys are all named; nothing is sent."""
     data, named = many_offences()
     use(gs, data)
     text, used, prompts = refused(gs, argv, capsys)
@@ -209,7 +209,7 @@ def test_every_offending_key_named_before_any_request(
 def test_each_kind_of_offence_refused(
     gs: Harness, capsys: pytest.CaptureFixture[str], change: Any, key: tuple[str, ...]
 ) -> None:
-    """REQ-033: each offence alone refuses the run and names its key."""
+    """REQ-028: each offence alone refuses the run and names its key."""
     data = policy_data()
     change(data)
     use(gs, data)
@@ -230,7 +230,7 @@ def test_missing_or_invalid_policy_refused(
     content: str | bytes | None,
     argv: list[str],
 ) -> None:
-    """REQ-033: a missing, empty or non-TOML ./policy.toml refuses every run."""
+    """REQ-028: a missing, empty or non-TOML ./policy.toml refuses every run."""
     path = gs.tmp / "policy.toml"
     if content is None:
         path.unlink()
@@ -247,7 +247,7 @@ def test_missing_or_invalid_policy_refused(
 def test_missing_policy_option_file_refused(
     gs: Harness, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """REQ-033: --policy PATH that doesn't exist refuses, even with ./policy.toml."""
+    """REQ-028: --policy PATH that doesn't exist refuses, even with ./policy.toml."""
     text, used, prompts = refused(
         gs, ["--policy", str(gs.tmp / "nowhere.toml")], capsys
     )
@@ -256,7 +256,7 @@ def test_missing_policy_option_file_refused(
 
 
 def test_policy_option_wins_over_the_current_directory(gs: Harness) -> None:
-    """REQ-033: the file given with --policy is the one checked, not ./policy.toml."""
+    """REQ-028: the file given with --policy is the one checked, not ./policy.toml."""
     use(gs, "not toml [")
     good = gs.tmp / "elsewhere.toml"
     good.write_text(TEST_POLICY, encoding="utf-8")
@@ -270,17 +270,17 @@ def test_policy_option_wins_over_the_current_directory(gs: Harness) -> None:
         gs.run(["--policy", str(good)], FakeGitHub())
 
 
-# REQ-034 ---------------------------------------------------------------------
+# REQ-029 ---------------------------------------------------------------------
 
 
 def test_example_round_trips_through_the_test_writer() -> None:
-    """REQ-033: the TOML writer the policy-checking tests use loses nothing."""
+    """REQ-028: the TOML writer the policy-checking tests use loses nothing."""
     assert tomllib.loads(toml(EXAMPLE)) == EXAMPLE
 
 
 @pytest.mark.parametrize("argv", MODES)
 def test_example_passes_as_it_is(gs: Harness, argv: list[str]) -> None:
-    """REQ-034: policy.example.toml, unchanged, starts every kind of run."""
+    """REQ-029: policy.example.toml, unchanged, starts every kind of run."""
     if "--ci" in argv:
         make = gs.ci()
         r = gs.run([*argv, "--policy", str(EXAMPLE_PATH)], make_api=make)
@@ -294,7 +294,7 @@ def test_example_passes_as_it_is(gs: Harness, argv: list[str]) -> None:
 def test_example_holds_every_key_the_tool_uses(
     gs: Harness, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """REQ-034: leaving out any key of the example refuses the run, naming it.
+    """REQ-029: leaving out any key of the example refuses the run, naming it.
 
     The optional layer tables (repo_for, repos) hold no keys of their own.
     """
@@ -314,7 +314,7 @@ def test_example_holds_every_key_the_tool_uses(
     assert not problems
 
 
-# REQ-035 ---------------------------------------------------------------------
+# REQ-030 ---------------------------------------------------------------------
 
 
 def allowlists(data: Any, path: str = "") -> Iterator[tuple[str, Any]]:
@@ -328,7 +328,7 @@ def allowlists(data: Any, path: str = "") -> Iterator[tuple[str, Any]]:
 
 
 def test_example_publishes_nothing_of_the_owner() -> None:
-    """REQ-035: empty allowlists and overrides, nothing skipped, no CI apply,
+    """REQ-030: empty allowlists and overrides, nothing skipped, no CI apply,
     preferences checked."""
     found = dict(allowlists(EXAMPLE))
     # GitHub's own ruleset parameter, the merge methods a PR may use; not a
@@ -347,13 +347,13 @@ def test_example_publishes_nothing_of_the_owner() -> None:
 
 
 def test_example_checks_forks_and_archived_repos(gs: Harness) -> None:
-    """REQ-035: run with the example, forks and archived repos are checked."""
+    """REQ-030: run with the example, forks and archived repos are checked."""
     r = gs.run(["--policy", str(EXAMPLE_PATH)], FakeGitHub())
     for name in ("octo-user/forked", "octo-user/old", "acme/orgfork", "acme/orgold"):
         assert r.one(name, "Actions token permissions")
 
 
-# REQ-008 ---------------------------------------------------------------------
+# REQ-007 ---------------------------------------------------------------------
 
 
 def retention_writes(fake: FakeGitHub) -> dict[str, int]:
@@ -366,7 +366,7 @@ def retention_writes(fake: FakeGitHub) -> dict[str, int]:
 
 
 def test_layers_give_each_kind_of_repo_its_value(gs: Harness) -> None:
-    """REQ-008: owner type, visibility, the pair and a named repo, later wins."""
+    """REQ-007: owner type, visibility, the pair and a named repo, later wins."""
     data = policy_data()
     data["repo"]["retention_days"] = 10
     data["repo_for"]["user"] = {"retention_days": 11}
@@ -393,7 +393,7 @@ def test_layers_give_each_kind_of_repo_its_value(gs: Harness) -> None:
 
 
 def test_without_layers_every_repo_gets_the_same_value(gs: Harness) -> None:
-    """REQ-008: with only [repo], forks, templates and the rest are treated alike."""
+    """REQ-007: with only [repo], forks, templates and the rest are treated alike."""
     data = policy_data()
     data["repo"]["retention_days"] = 21
     data["repo_for"] = {}
@@ -411,7 +411,7 @@ def test_without_layers_every_repo_gets_the_same_value(gs: Harness) -> None:
 
 
 def test_named_repo_value_is_checked_for_that_repo_only(gs: Harness) -> None:
-    """REQ-008: a check holds a named repo to its own value, others to [repo]."""
+    """REQ-007: a check holds a named repo to its own value, others to [repo]."""
     data = policy_data()
     data["repos"] = {f"{ME}/forked": {"retention_days": 15}}
     use(gs, data)
@@ -424,11 +424,11 @@ def test_named_repo_value_is_checked_for_that_repo_only(gs: Harness) -> None:
     assert r.one(f"{ORG}/orgfork", label)[1] == "✘"
 
 
-# REQ-009, REQ-010 -------------------------------------------------------------
+# REQ-008, REQ-009 -------------------------------------------------------------
 
 
 def test_allowlist_from_the_policy_fails_only_other_entries(gs: Harness) -> None:
-    """REQ-009: an entry the policy allows passes; one it doesn't fails, by name."""
+    """REQ-008: an entry the policy allows passes; one it doesn't fails, by name."""
     data = policy_data()
     data["repo"]["allowed_collaborators"] = ["friend"]
     use(gs, data)
@@ -445,7 +445,7 @@ def test_allowlist_from_the_policy_fails_only_other_entries(gs: Harness) -> None
 
 
 def test_org_owner_passes_only_when_allowlisted(gs: Harness) -> None:
-    """REQ-009: an org owner besides you fails unless allowed_owners names it."""
+    """REQ-008: an org owner besides you fails unless allowed_owners names it."""
 
     def members(method: str, path: str, body: Any) -> Any:
         return [{"login": ME}, {"login": "boss"}] if "role=admin" in path else []
@@ -466,7 +466,7 @@ def test_org_owner_passes_only_when_allowlisted(gs: Harness) -> None:
 
 
 def test_changed_policy_values_are_the_wanted_ones(gs: Harness) -> None:
-    """REQ-010: values changed in the policy are what --apply sends and checks."""
+    """REQ-009: values changed in the policy are what --apply sends and checks."""
     data = policy_data()
     data["repo"]["settings"]["has_wiki"] = True
     data["repo"]["workflow_permissions"]["default_workflow_permissions"] = "write"
@@ -501,7 +501,7 @@ def test_changed_policy_values_are_the_wanted_ones(gs: Harness) -> None:
     assert r.one(f"{ME}/pub", "Actions token permissions")[1] == "✘"
 
 
-# REQ-010 sweep ---------------------------------------------------------------
+# REQ-009 sweep ---------------------------------------------------------------
 
 # A valid other value for each enum (by key, or by key and old value); other
 # strings become a unique sentinel.
@@ -545,7 +545,7 @@ SWEEP_GATES: set[tuple[str, ...]] = {
     ("org", "code_security_configuration", "name"),
 }
 SWEEP_UNOBSERVED: dict[tuple[str, ...], str] = {
-    ("allow_ci_apply",): "read only by --ci --apply; see test_req_ci's REQ-024 tests",
+    ("allow_ci_apply",): "read only by --ci --apply; see test_req_ci's REQ-022 tests",
     ("org", "oidc_default_subject"): "GitHub's empty answer (default claim) shows "
     "no value",
 }
@@ -762,7 +762,7 @@ def preferences_checked(run: Run) -> bool:
 
 @pytest.mark.parametrize("gates", [False, True], ids=["values", "gates"])
 def test_every_policy_value_takes_effect(gs: Harness, gates: bool) -> None:
-    """REQ-010: change every scalar in the policy; checks and --apply use the new.
+    """REQ-009: change every scalar in the policy; checks and --apply use the new.
 
     A check of a world --apply left at the old values wants each new value and
     no old one. Each value --apply sends at the old policy, it sends at the new
@@ -824,7 +824,7 @@ def test_every_policy_value_takes_effect(gs: Harness, gates: bool) -> None:
     assert not misses, "\n".join(f"{'.'.join(k)}: {why}" for k, why in misses)
 
 
-# REQ-011 ---------------------------------------------------------------------
+# REQ-010 ---------------------------------------------------------------------
 
 BOTH = f"{ME}/both"  # a fork that is archived
 
@@ -890,7 +890,7 @@ def test_skipped_repos_get_one_line_and_no_request(
     kept: list[str],
     argv: list[str],
 ) -> None:
-    """REQ-011: each switch leaves its repos out alone, with one line naming each."""
+    """REQ-010: each switch leaves its repos out alone, with one line naming each."""
     data = policy_data()
     data.update(switches)
     use(gs, data)
@@ -905,7 +905,7 @@ def test_skipped_repos_get_one_line_and_no_request(
 
 
 def test_skipped_repo_given_to_apply_is_left_out(gs: Harness) -> None:
-    """REQ-011: --apply OWNER/REPO on a skipped fork sends nothing to it."""
+    """REQ-010: --apply OWNER/REPO on a skipped fork sends nothing to it."""
     data = policy_data()
     data["skip_forks"] = True
     use(gs, data)
@@ -921,7 +921,7 @@ def test_skipped_repo_given_to_apply_is_left_out(gs: Harness) -> None:
 
 
 def test_skipped_repo_given_to_apply_gets_one_line(gs: Harness) -> None:
-    """REQ-011: --apply OWNER/REPO on a skipped fork prints one line naming it."""
+    """REQ-010: --apply OWNER/REPO on a skipped fork prints one line naming it."""
     data = policy_data()
     data["skip_forks"] = True
     use(gs, data)
@@ -929,7 +929,7 @@ def test_skipped_repo_given_to_apply_gets_one_line(gs: Harness) -> None:
     assert len(lines_naming(r.text, f"{ME}/forked")) == 1, r.text
 
 
-# REQ-012 ---------------------------------------------------------------------
+# REQ-011 ---------------------------------------------------------------------
 
 
 def no_change_to(fakes: list[FakeGitHub], name: str) -> bool:
@@ -948,7 +948,7 @@ def no_change_to(fakes: list[FakeGitHub], name: str) -> bool:
     [["--apply"], ["--apply", f"{ME}/old"], ["--apply", f"{ORG}/orgold"]],
 )
 def test_archived_repos_never_changed(gs: Harness, argv: list[str]) -> None:
-    """REQ-012: --apply sends no write or mutation to archived repos; it checks them."""
+    """REQ-011: --apply sends no write or mutation to archived repos; it checks them."""
     fake = FakeGitHub()
     r = gs.run(argv, fake)
     for name in ARCHIVED:
@@ -961,7 +961,7 @@ def test_archived_repos_never_changed(gs: Harness, argv: list[str]) -> None:
 
 
 def test_archived_repos_never_changed_from_ci(gs: Harness) -> None:
-    """REQ-012: --ci --apply, allowed by the policy, doesn't change archived repos."""
+    """REQ-011: --ci --apply, allowed by the policy, doesn't change archived repos."""
     data = policy_data()
     data["allow_ci_apply"] = True
     use(gs, data)
@@ -973,13 +973,13 @@ def test_archived_repos_never_changed_from_ci(gs: Harness) -> None:
         assert no_change_to(fakes, name), name
 
 
-# REQ-014 ---------------------------------------------------------------------
+# REQ-013 ---------------------------------------------------------------------
 
 
 def test_apply_changes_what_differs_everywhere(gs: Harness) -> None:
-    """REQ-014: bare --apply fixes every managed line that fails a check, everywhere.
+    """REQ-013: bare --apply fixes every managed line that fails a check, everywhere.
 
-    Archived repos are left as they are (REQ-012), and a value no API can
+    Archived repos are left as they are (REQ-011), and a value no API can
     change, which the line says to change by hand, stays.
     """
     before = gs.run([], FakeGitHub(configs=[global_config()], attached={}))

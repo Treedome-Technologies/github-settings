@@ -74,7 +74,7 @@ def run_ci(
 def test_ci_run_checks_owners_and_repos_read_only(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """REQ-013, REQ-023, REQ-027, REQ-028: --ci checks everything, read-only."""
+    """REQ-012, REQ-021, REQ-024: --ci checks everything, read-only."""
     caplog.set_level(logging.INFO)
     summary = tmp_path / "summary.md"
     env = {
@@ -90,7 +90,7 @@ def test_ci_run_checks_owners_and_repos_read_only(
     assert repos.REPO_QUERY in {b["query"] for b in graphql}
     paths = [(method, path) for method, path, _ in calls]
     text = caplog.text
-    # Each account check gets its own skip line (REQ-027), and nothing is read.
+    # Each account check gets its own skip line (REQ-021), and nothing is read.
     assert f"blocked users: only allowed_blocked_users: {account.APP_SKIP}" in text
     assert f"pronouns and status: {account.APP_SKIP}" in text
     assert not any(p.startswith(("/user/", "/gists")) for _, p in paths)
@@ -111,7 +111,7 @@ def test_ci_without_a_summary_file_still_runs() -> None:
 
 @pytest.mark.parametrize("value", ["", "me", "me a b", "m/e tok", "\n  \n"])
 def test_ci_needs_well_formed_tokens(value: str) -> None:
-    """REQ-026: --ci refuses to start without one 'OWNER TOKEN' per line."""
+    """REQ-023: --ci refuses to start without one 'OWNER TOKEN' per line."""
     with (
         mock.patch.dict("os.environ", {cli.TOKENS_ENV: value}, clear=True),
         pytest.raises(SystemExit),
@@ -120,7 +120,7 @@ def test_ci_needs_well_formed_tokens(value: str) -> None:
 
 
 def test_ci_apply_needs_the_policy_switch() -> None:
-    """REQ-024: --ci --apply parses, but a policy without allow_ci_apply refuses."""
+    """REQ-022: --ci --apply parses, but a policy without allow_ci_apply refuses."""
     assert cli.parse_args(["--ci", "--apply"]).apply is True
     assert cli.parse_args(["--ci"]).ci is True
     with mock.patch("sys.stderr"), pytest.raises(SystemExit):
@@ -130,7 +130,7 @@ def test_ci_apply_needs_the_policy_switch() -> None:
 
 
 def test_summary_shows_failures_with_names_escaped(tmp_path: Path) -> None:
-    """REQ-043: names from GitHub can't add links or HTML to the run page."""
+    """REQ-035: names from GitHub can't add links or HTML to the run page."""
     github.heading("me/<b>[x](y)", "public")
     github.item("fail", "a|b", ["*d*"])
     github.item("pass", "ok")
@@ -144,7 +144,7 @@ def test_summary_shows_failures_with_names_escaped(tmp_path: Path) -> None:
 
 
 def test_summary_code_spans_survive_backticks_and_newlines() -> None:
-    """REQ-043: backticks and newlines can't end the code span early."""
+    """REQ-035: backticks and newlines can't end the code span early."""
     assert github.markdown("a`b\nc") == "`a'b c`"
     assert github.markdown("") == ""
 
@@ -160,7 +160,7 @@ def test_summary_says_nothing_needs_attention(tmp_path: Path) -> None:
 
 
 def test_allowed_actions_pass_only_in_their_repo() -> None:
-    """REQ-010: a repo's allowlisted actions pass there, and only there."""
+    """REQ-009: a repo's allowlisted actions pass there, and only there."""
     text = "uses: actions/checkout@abc\nuses: evil/x@main\n"
     allowed = frozenset({"actions/checkout"})
     assert repos.bad_uses(text, "octo-user", "octo-user", allowed) == ["evil/x@main"]
@@ -180,7 +180,7 @@ UNREAD_BY_APP = (
 def test_app_run_skips_what_needs_write_access_to_read(
     app: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """REQ-027: GitHub hides merge settings (contents:write) and ruleset bypass
+    """REQ-021: GitHub hides merge settings (contents:write) and ruleset bypass
     lists (write access to the ruleset) from the read-only app, so the app run
     doesn't compare them; the terminal run still does."""
     monkeypatch.setitem(github.RUN, "app", app)
@@ -217,7 +217,7 @@ def test_app_run_skips_what_needs_write_access_to_read(
 def test_app_run_says_what_it_leaves_to_the_terminal(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """REQ-027: the app run names the checks it leaves to the terminal run."""
+    """REQ-021: the app run names the checks it leaves to the terminal run."""
     caplog.set_level(logging.INFO)
     run_ci(app_answers(), {cli.TOKENS_ENV: "me tme\norg torg"})
     assert UNREAD_BY_APP in caplog.text
@@ -227,7 +227,7 @@ def test_app_run_says_what_it_leaves_to_the_terminal(
 def test_app_run_without_preferences_says_so_once(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """REQ-007: the app run's account leaves preferences out in one line too."""
+    """REQ-006: the app run's account leaves preferences out in one line too."""
     caplog.set_level(logging.INFO)
     path = tmp_path / "policy.toml"
     off = wanted.TEST_POLICY.replace(
@@ -241,7 +241,7 @@ def test_app_run_without_preferences_says_so_once(
 
 
 def test_summary_leaves_out_a_skipped_repo(tmp_path: Path) -> None:
-    """REQ-011: a repo the policy skips gets no row on the run page either."""
+    """REQ-010: a repo the policy skips gets no row on the run page either."""
     github.RESULTS.clear()
     github.CURRENT.update({"node": None, "section": ""})
     github.left_out("me/fork", "fork, skip_forks")

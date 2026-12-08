@@ -1,4 +1,4 @@
-"""Requirement tests REQ-044: where the report goes."""
+"""Requirement tests REQ-036: where the report goes."""
 
 import json
 import re
@@ -19,7 +19,7 @@ ROOT = Path(__file__).parent.parent
     "argv", [[], ["--apply"], ["--apply", "octo-user/pub"], ["--ci"]]
 )
 def test_report_written_only_to_report_html(gs: Harness, argv: list[str]) -> None:
-    """REQ-044: the report goes only to report.html in the current directory.
+    """REQ-036: the report goes only to report.html in the current directory.
 
     The run starts in a fresh directory with its policy elsewhere; the report
     lands in the directory, not beside the policy or in the repo. No other
@@ -54,7 +54,7 @@ def test_report_written_only_to_report_html(gs: Harness, argv: list[str]) -> Non
 
 
 def test_report_never_sent(gs: Harness) -> None:
-    """REQ-044: a check run sends only GraphQL query bodies, none with the report."""
+    """REQ-036: a check run sends only GraphQL query bodies, none with the report."""
     fake = FakeGitHub()
     shim = gs.wire(lambda token: fake)
     gs.run([], make_api=gh.make_api)
@@ -69,7 +69,7 @@ def test_report_never_sent(gs: Harness) -> None:
 
 @pytest.mark.parametrize("argv", [["--apply"], ["--ci"]])
 def test_report_never_sent_by_any_run(gs: Harness, argv: list[str]) -> None:
-    """REQ-044: no request of an --apply or --ci run carries the report."""
+    """REQ-036: no request of an --apply or --ci run carries the report."""
     fake = FakeGitHub(installation=ME)
     if "--ci" in argv:
         gs.ci("octo-user tok-a")
@@ -87,10 +87,10 @@ def test_report_never_sent_by_any_run(gs: Harness, argv: list[str]) -> None:
 
 
 def test_daily_check_publishes_report_only_as_artifact() -> None:
-    """REQ-044: in action.yml only the upload-artifact step touches report.html.
+    """REQ-036: in action.yml only the upload-artifact step touches report.html.
 
     The report stays with its own run; it isn't sent anywhere else. That the
-    run's repo is private is REQ-045's, which the tool itself checks.
+    run's repo is private is REQ-037's, which the tool itself checks.
     """
     text = (ROOT / "action.yml").read_text(encoding="utf-8")
     steps = re.split(r"\n    - ", text.split("\n  steps:", 1)[1])

@@ -1,4 +1,4 @@
-"""Requirement tests REQ-001..REQ-010: coverage, exit code, inventory, plan
+"""Requirement tests REQ-001..REQ-009: coverage, exit code, inventory, plan
 limits, preferences, allowlists."""
 
 import json
@@ -180,7 +180,7 @@ def without_preferences(gs: Harness) -> None:
 def test_every_setting_printed_once_in_its_section(
     gs: Harness, argv: list[str], prefs: bool
 ) -> None:
-    """REQ-003, REQ-004, REQ-007: each checked SETTINGS.md setting prints once,
+    """REQ-003, REQ-001, REQ-006: each checked SETTINGS.md setting prints once,
     in its section; with check_preferences false, no preference prints."""
     if not prefs:
         without_preferences(gs)
@@ -224,7 +224,7 @@ def test_every_line_is_in_a_section(gs: Harness) -> None:
 
 
 def test_settings_on_paid_plans_are_checked(gs: Harness) -> None:
-    """REQ-004: settings a paid plan offers are checked when GitHub answers them.
+    """REQ-001: settings a paid plan offers are checked when GitHub answers them.
 
     The fake GitHub answers as a plan that has them; whatever the owner's
     plan, the run reads them, passing or failing, never skipping them.
@@ -246,7 +246,7 @@ def test_settings_on_paid_plans_are_checked(gs: Harness) -> None:
 def test_settings_no_api_reads_are_listed_apart_and_not_printed(
     gs: Harness, argv: list[str]
 ) -> None:
-    """REQ-006: SETTINGS.md lists them in their own section; no run prints one."""
+    """REQ-005: SETTINGS.md lists them in their own section; no run prints one."""
     cells = not_readable()
     assert len(cells) > 20
     r = gs.run(argv, FakeGitHub())
@@ -255,7 +255,7 @@ def test_settings_no_api_reads_are_listed_apart_and_not_printed(
     assert not [t for t in printed if t.startswith("Settings → ")]
 
 
-# REQ-005 ---------------------------------------------------------------------
+# REQ-004 ---------------------------------------------------------------------
 
 
 def names_limit(item: Any, plan: str, message: str) -> bool:
@@ -280,7 +280,7 @@ def failing(r: Any) -> set[tuple[str, str]]:
 
 @pytest.mark.parametrize("argv", [[], ["--apply"]])
 def test_free_plan_run_fails_nothing_more(gs: Harness, argv: list[str]) -> None:
-    """REQ-005, REQ-002: on GitHub Free, where every plan-limited endpoint refuses
+    """REQ-004, REQ-002: on GitHub Free, where every plan-limited endpoint refuses
     as GitHub does, no line fails that doesn't fail on a paid plan."""
     paid = failing(gs.run(argv, FakeGitHub()))
     assert failing(gs.run(argv, free_plan())) - paid == set()
@@ -301,7 +301,7 @@ def test_plan_refusal_is_a_skip_naming_the_limit(
     label: str,
     plan: str,
 ) -> None:
-    """REQ-005: each refusal GitHub gives a Free account or org, alone, prints a
+    """REQ-004: each refusal GitHub gives a Free account or org, alone, prints a
     skip line naming the setting and the plan limit, and fails nothing."""
     paid = failing(gs.run(argv, FakeGitHub()))
     r = gs.run(argv, free_plan(only=rx))
@@ -316,7 +316,7 @@ def test_plan_refusal_is_a_skip_naming_the_limit(
 def test_private_repo_rulesets_on_free_get_no_write(
     gs: Harness, argv: list[str]
 ) -> None:
-    """REQ-005: when GitHub refuses a private repo's rulesets on Free, --apply
+    """REQ-004: when GitHub refuses a private repo's rulesets on Free, --apply
     sends that repo no ruleset write."""
     fake = free_plan()
     gs.run(argv, fake)
@@ -412,7 +412,7 @@ def test_private_repo_rulesets_on_free_get_no_write(
 def test_unlisted_refusal_still_fails(
     gs: Harness, entity: str, rx: str, status: int, message: str, label: str
 ) -> None:
-    """REQ-005, REQ-002: a refusal not listed for its endpoint fails its line."""
+    """REQ-004, REQ-002: a refusal not listed for its endpoint fails its line."""
     r = gs.run([], FakeGitHub(routes={rx: refusing(status, message)}))
     assert r.one(entity, label)[1] == "✘"
     assert r.rc == 1
@@ -437,7 +437,7 @@ def test_private_repos_never_ask_for_the_creation_cap(
 
 
 def test_selected_secret_repositories_conflict_fails(gs: Harness) -> None:
-    """REQ-005, REQ-002: a 409 on the repos of an org secret shared with selected
+    """REQ-004, REQ-002: a 409 on the repos of an org secret shared with selected
     repos isn't a plan limit; its line fails."""
     data = policy_data()
     data["org"]["allowed_secrets"] = ["GOOD"]
@@ -465,7 +465,7 @@ def test_selected_secret_repositories_conflict_fails(gs: Harness) -> None:
     assert r.rc == 1
 
 
-# REQ-009: Copilot Spaces collaborators and secret pattern overrides -------------
+# REQ-008: Copilot Spaces collaborators and secret pattern overrides -------------
 
 SPACE = "Planning"
 
@@ -486,7 +486,7 @@ SPACE = "Planning"
 def test_space_collaborators_only_allowed(
     gs: Harness, entity: str, route: str, allowed: list[str], mark: str
 ) -> None:
-    """REQ-009: a Copilot Space collaborator not in allowed_space_collaborators
+    """REQ-008: a Copilot Space collaborator not in allowed_space_collaborators
     ("SPACE: ACTOR") fails; one listed passes."""
     label = "Copilot Spaces collaborators"
     assert gs.run([], FakeGitHub()).one(entity, label)[1] == "✔"
@@ -527,7 +527,7 @@ def override(name: str, setting: str, default: str = "enabled") -> dict[str, Any
 def test_secret_pattern_overrides_only_allowed(
     gs: Harness, setting: str, allowed: list[str], mark: str
 ) -> None:
-    """REQ-009: an override of a pattern's setting, not named in the org's
+    """REQ-008: an override of a pattern's setting, not named in the org's
     allowed_secret_patterns, fails the org's custom secret patterns line."""
     data = policy_data()
     data["org"]["allowed_secret_patterns"] = allowed
@@ -542,7 +542,7 @@ def test_secret_pattern_overrides_only_allowed(
     assert r.one(ORG, "custom secret patterns")[1] == mark
 
 
-# REQ-007 ---------------------------------------------------------------------
+# REQ-006 ---------------------------------------------------------------------
 
 # Endpoints only preferences read (SETTINGS.md → preference rows).
 PREFERENCE_ONLY = [
@@ -566,7 +566,7 @@ PREFERENCE_GRAPHQL = {
 def test_preferences_off_reads_none_and_says_so_once(
     gs: Harness, argv: list[str]
 ) -> None:
-    """REQ-007: check_preferences false: no preference line or read, one skip line
+    """REQ-006: check_preferences false: no preference line or read, one skip line
     per account, org and repo."""
     without_preferences(gs)
     fake = FakeGitHub()
@@ -586,7 +586,7 @@ def test_preferences_off_reads_none_and_says_so_once(
 
 
 def test_preferences_on_are_read(gs: Harness) -> None:
-    """REQ-007: with check_preferences true (the example), preferences are read."""
+    """REQ-006: with check_preferences true (the example), preferences are read."""
     fake = FakeGitHub()
     r = gs.run([], fake)
     paths = [p for _, p, _ in fake.calls]
@@ -595,7 +595,7 @@ def test_preferences_on_are_read(gs: Harness) -> None:
     assert r.one(ME, "social accounts")[0] == "Preferences"
 
 
-# REQ-008 ---------------------------------------------------------------------
+# REQ-007 ---------------------------------------------------------------------
 
 ACCESS = [
     "collaborators and invites",
@@ -622,7 +622,7 @@ FINDING = [
 def test_forks_and_archived_get_access_checks(
     gs: Harness, name: str, found: tuple[str, str]
 ) -> None:
-    """REQ-008: forks and archived repos get every access check, and they fail."""
+    """REQ-007: forks and archived repos get every access check, and they fail."""
     r = gs.run([], FakeGitHub(routes={f"^/repos/{name}/{found[0]}": FINDING}))
     for label in ACCESS + (["teams with access"] if name.startswith(ORG) else []):
         r.one(name, label)
@@ -650,7 +650,7 @@ def changes_to(fake: FakeGitHub, name: str) -> list[tuple[str, str, str]]:
     [("octo-user/forked", "octo-user/pub"), ("acme/orgfork", "acme/orgpub")],
 )
 def test_forks_treated_like_any_repo(gs: Harness, fork: str, twin: str) -> None:
-    """REQ-008: a fork gets the lines, results and --apply values of a like repo."""
+    """REQ-007: a fork gets the lines, results and --apply values of a like repo."""
     off = {rf"^/repos/({fork}|{twin})/actions/permissions$": {"enabled": False}}
     r = gs.run([], FakeGitHub(routes=off))
     assert [i[:3] for i in r.lines[fork]] == [i[:3] for i in r.lines[twin]]
@@ -662,7 +662,7 @@ def test_forks_treated_like_any_repo(gs: Harness, fork: str, twin: str) -> None:
 
 
 def test_named_fork_gets_its_own_value(gs: Harness) -> None:
-    """REQ-008: a [repos."OWNER/REPO"] value reaches that fork alone."""
+    """REQ-007: a [repos."OWNER/REPO"] value reaches that fork alone."""
     path = gs.tmp / "policy.toml"
     path.write_text(
         path.read_text(encoding="utf-8")
@@ -677,7 +677,7 @@ def test_named_fork_gets_its_own_value(gs: Harness) -> None:
         assert sent[f"/repos/{other}/actions/permissions"]["enabled"] is True
 
 
-# REQ-009 ---------------------------------------------------------------------
+# REQ-008 ---------------------------------------------------------------------
 
 SECRET = {"total_count": 1, "secrets": [{"name": "EVIL"}]}
 VARIABLE = {
@@ -756,7 +756,7 @@ BLOCKED = [{"login": "troll", "id": 9, "type": "User"}]
 def test_unlisted_items_fail(
     gs: Harness, entity: str, route: str, value: Any, label: str
 ) -> None:
-    """REQ-009: any unlisted person, key, secret, variable, app, package, gist fails."""
+    """REQ-008: any unlisted person, key, secret, variable, app, package, gist fails."""
     assert gs.run([], FakeGitHub()).one(entity, label)[1] == "✔"
     app = {"slug": "evil", "owner": {"login": "someone"}}
     fake = FakeGitHub(routes={f"^{route}": value, "^/apps/": app})
@@ -767,7 +767,7 @@ def test_unlisted_items_fail(
 
 
 def test_allowlisted_items_pass(gs: Harness) -> None:
-    """REQ-009: a name on its policy allowlist passes."""
+    """REQ-008: a name on its policy allowlist passes."""
     key = sorted(wanted.ALLOWED_SSH_KEYS())[0]
     keys = [{"id": 1, "title": key, "key": "k"}]
     r = gs.run([], FakeGitHub(routes={r"^/user/keys": keys}))
@@ -794,7 +794,7 @@ def hook(insecure_ssl: str) -> list[dict[str, Any]]:
 def test_allowed_webhook_fails_without_tls_verification(
     gs: Harness, entity: str, route: str, label: str
 ) -> None:
-    """REQ-009: an allowlisted webhook passes only while it verifies TLS."""
+    """REQ-008: an allowlisted webhook passes only while it verifies TLS."""
     data = policy_data()
     data["repo"]["allowed_webhooks"] = [HOOK_URL]
     data["org"]["allowed_webhooks"] = [HOOK_URL]
@@ -805,11 +805,11 @@ def test_allowed_webhook_fails_without_tls_verification(
     assert r.one(entity, label)[1] == "✘"
 
 
-# REQ-010 ---------------------------------------------------------------------
+# REQ-009 ---------------------------------------------------------------------
 
 
 def test_writes_use_policy_values(gs: Harness) -> None:
-    """REQ-010: --apply sends the policy file's values."""
+    """REQ-009: --apply sends the policy file's values."""
     fake = FakeGitHub()
     gs.run(["--apply"], fake)
     w: dict[tuple[str, str], Any] = {}
@@ -862,7 +862,7 @@ def test_writes_use_policy_values(gs: Harness) -> None:
 
 
 def test_checks_use_policy_values(gs: Harness) -> None:
-    """REQ-010: a check passes at the policy's value and fails off it."""
+    """REQ-009: a check passes at the policy's value and fails off it."""
     path = r"^/repos/octo-user/priv/actions/permissions/workflow$"
     good = dict(wanted.WORKFLOW_PERMISSIONS())
     bad = dict(good, default_workflow_permissions="write")
@@ -903,7 +903,7 @@ def review_runner(**changes: Any) -> dict[str, Any]:
 def test_copilot_review_runner_kept_at_policy(
     gs: Harness, drift: dict[str, Any]
 ) -> None:
-    """REQ-010: the org's Copilot code review runner fails off the policy, and
+    """REQ-009: the org's Copilot code review runner fails off the policy, and
     --apply sends the policy's runner."""
     label = "Copilot code review policy"
     assert gs.run([], FakeGitHub()).one(ORG, label)[1] == "✔"
@@ -948,7 +948,7 @@ def review_settings(configured: str | None) -> dict[str, Any]:
 def test_copilot_review_default_effort(
     gs: Harness, want: str, configured: str | None, mark: str
 ) -> None:
-    """REQ-010: the org's default review effort passes only at the policy's value
+    """REQ-009: the org's default review effort passes only at the policy's value
     ("" for GitHub's default)."""
     data = policy_data()
     data["org"]["copilot_review"]["effort"] = want
@@ -960,7 +960,7 @@ def test_copilot_review_default_effort(
 
 
 def test_copilot_review_default_effort_applied(gs: Harness) -> None:
-    """REQ-010, REQ-014: --apply sends the policy's default review effort."""
+    """REQ-009, REQ-013: --apply sends the policy's default review effort."""
     data = policy_data()
     data["org"]["copilot_review"]["effort"] = "lite"
     use(gs, data)

@@ -32,7 +32,7 @@ def http_error(status: int, body: bytes) -> urllib.error.HTTPError:
 
 
 def test_api_sends_json_and_parses_answers() -> None:
-    """REQ-036: requests go only to the GitHub API, with the token and JSON body."""
+    """REQ-031: requests go only to the GitHub API, with the token and JSON body."""
     api = github.make_api("tok", writes=True)
     with mock.patch("urllib.request.urlopen", return_value=Response(b'{"a": 1}')) as op:
         assert api("PATCH", "/repos/o/r", {"has_wiki": False}) == {"a": 1}
@@ -45,7 +45,7 @@ def test_api_sends_json_and_parses_answers() -> None:
 
 
 def test_api_errors_carry_status_and_message() -> None:
-    """REQ-021: an HTTP error becomes an ApiError with GitHub's message."""
+    """REQ-020: an HTTP error becomes an ApiError with GitHub's message."""
     api = github.make_api("tok")
     for body, message in ((b'{"message": "Nope"}', "Nope"), (b"<html>", "<html>")):
         with (
@@ -59,7 +59,7 @@ def test_api_errors_carry_status_and_message() -> None:
 
 @pytest.mark.parametrize("path", ["@evil.example/x", "x", ""])
 def test_api_refuses_paths_that_could_change_the_host(path: str) -> None:
-    """REQ-036: the token never goes anywhere but api.github.com."""
+    """REQ-031: the token never goes anywhere but api.github.com."""
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         github.make_api("tok")("GET", path)
     op.assert_not_called()
@@ -102,7 +102,7 @@ def test_item_before_any_heading_is_only_logged() -> None:
 
 
 def test_report_is_written_with_data_escaped(tmp_path: Path) -> None:
-    """REQ-043, REQ-044: a local report with results as data, never HTML."""
+    """REQ-035, REQ-036: a local report with results as data, never HTML."""
     github.heading("</script><b>x", "personal account")
     github.item("pass", "ok")
     out = tmp_path / "r.html"
@@ -131,7 +131,7 @@ def test_hidden_org_membership_is_found() -> None:
 
 
 def test_token_is_asked_for_at_a_terminal() -> None:
-    """REQ-037: the token comes only from a hidden prompt, and can't be empty."""
+    """REQ-032: the token comes only from a hidden prompt, and can't be empty."""
     with (
         mock.patch("sys.stdin.isatty", return_value=True),
         mock.patch("getpass.getpass", return_value=" tok \n"),
@@ -169,7 +169,7 @@ def test_clean_run_returns_zero_and_entry_exits_with_it() -> None:
 def test_token_reaches_neither_log_nor_report(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """REQ-039, REQ-040: a full run leaves the token out of the log and report."""
+    """REQ-033: a full run leaves the token out of the log and report."""
     caplog.set_level(logging.DEBUG)
     token = "test-token-not-real"  # noqa: S105 (a stand-in, not a credential)
     report = tmp_path / "report.html"
@@ -188,7 +188,7 @@ def test_token_reaches_neither_log_nor_report(
 
 
 def test_redirects_are_followed_only_within_the_api() -> None:
-    """REQ-036: a redirect within api.github.com is followed; any other is refused."""
+    """REQ-031: a redirect within api.github.com is followed; any other is refused."""
     handler = github.SameHostRedirect()
     req = urllib.request.Request("https://api.github.com/a")
     req.add_header("Authorization", "Bearer x")
@@ -205,7 +205,7 @@ def test_redirects_are_followed_only_within_the_api() -> None:
 
 
 def test_closed_stdin_is_refused() -> None:
-    """REQ-038: a closed standard input counts as no terminal."""
+    """REQ-032: a closed standard input counts as no terminal."""
     with (
         mock.patch("sys.stdin.isatty", side_effect=ValueError("closed")),
         pytest.raises(SystemExit),
@@ -216,7 +216,7 @@ def test_closed_stdin_is_refused() -> None:
 def test_unreadable_ci_owner_fails_and_the_rest_runs(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """REQ-021: an owner the app can't read fails its line; the others still run."""
+    """REQ-020: an owner the app can't read fails its line; the others still run."""
     caplog.set_level(logging.INFO)
 
     def broken(method: str, path: str, body: Any = None) -> Any:
@@ -238,7 +238,7 @@ def test_unreadable_ci_owner_fails_and_the_rest_runs(
 
 @pytest.mark.parametrize("apply", [False, True])
 def test_unreadable_repo_fails_one_line(apply: bool) -> None:
-    """REQ-021: a repo that can't be read fails one line instead of the run."""
+    """REQ-020: a repo that can't be read fails one line instead of the run."""
 
     def broken(method: str, path: str, body: Any = None) -> Any:
         raise ApiError(500, "boom")
@@ -249,7 +249,7 @@ def test_unreadable_repo_fails_one_line(apply: bool) -> None:
 
 
 def test_check_runs_can_only_read() -> None:
-    """REQ-013: without writes, the API layer refuses anything but GET."""
+    """REQ-012: without writes, the API layer refuses anything but GET."""
     api = github.make_api("tok")
     for method in ("PATCH", "PUT", "POST", "DELETE"):
         with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
@@ -258,7 +258,7 @@ def test_check_runs_can_only_read() -> None:
 
 
 def test_a_step_whose_wanted_value_cant_be_read_fails_alone() -> None:
-    """REQ-021: a failed read of CI jobs or languages fails only that step."""
+    """REQ-020: a failed read of CI jobs or languages fails only that step."""
     info = {
         "name": "r",
         "visibility": "public",
@@ -294,7 +294,7 @@ def test_a_step_whose_wanted_value_cant_be_read_fails_alone() -> None:
 
 
 def test_api_description_edge_shapes() -> None:
-    """REQ-029, REQ-032: odd description shapes give no fields instead of failing."""
+    """REQ-025, REQ-027: odd description shapes give no fields instead of failing."""
     from github_settings import apicheck
 
     spec: dict[str, Any] = {
@@ -306,7 +306,7 @@ def test_api_description_edge_shapes() -> None:
 
 
 def test_schema_size_budget_stops_a_huge_schema() -> None:
-    """REQ-030, REQ-032: a schema that fans out past the budget is refused."""
+    """REQ-026, REQ-027: a schema that fans out past the budget is refused."""
     from github_settings import apicheck
 
     wide: dict[str, Any] = {"allOf": [{"properties": {"a": {}}}] * 50}
@@ -318,7 +318,7 @@ def test_schema_size_budget_stops_a_huge_schema() -> None:
 
 
 def test_missing_rulesets_mean_no_extra_checks() -> None:
-    """REQ-021: a 404 on the rulesets read means none exist, not a failure."""
+    """REQ-020: a 404 on the rulesets read means none exist, not a failure."""
 
     def api(method: str, path: str, body: Any = None) -> Any:
         raise ApiError(404, "Not Found")
@@ -327,7 +327,7 @@ def test_missing_rulesets_mean_no_extra_checks() -> None:
 
 
 def test_read_only_api_sends_graphql_queries() -> None:
-    """REQ-042: a check may POST the tool's GraphQL query, and nothing else."""
+    """REQ-012: a check may POST the tool's GraphQL query, and nothing else."""
     api = github.make_api("tok")
     with mock.patch(
         "urllib.request.urlopen", return_value=Response(b'{"data": {"x": 1}}')
@@ -350,7 +350,7 @@ def test_read_only_api_sends_graphql_queries() -> None:
 )
 @pytest.mark.parametrize("writes", [False, True])
 def test_api_refuses_queries_but_the_tools_own(document: str, writes: bool) -> None:
-    """REQ-013, REQ-041: a plain query other than REPO_QUERY isn't sent."""
+    """REQ-012, REQ-034: a plain query other than REPO_QUERY isn't sent."""
     api = github.make_api("tok", writes=writes)
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         github.graphql(api, document, {"a": "b"})
@@ -378,7 +378,7 @@ def test_api_refuses_queries_but_the_tools_own(document: str, writes: bool) -> N
     ],
 )
 def test_read_only_api_refuses_anything_but_a_query(path: str, body: Any) -> None:
-    """REQ-042: without writes, no mutation, odd body or other path is sent."""
+    """REQ-012: without writes, no mutation, odd body or other path is sent."""
     api = github.make_api("tok")
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         api("POST", path, body)
@@ -386,7 +386,7 @@ def test_read_only_api_refuses_anything_but_a_query(path: str, body: Any) -> Non
 
 
 def test_graphql_mutations_only_with_writes() -> None:
-    """REQ-042: --apply may send a mutation; other methods never pass as a query."""
+    """REQ-012: --apply may send a mutation; other methods never pass as a query."""
     with pytest.raises(ValueError):
         github.make_api("tok")("PUT", "/graphql", {"query": repos.REPO_QUERY})
     api = github.make_api("tok", writes=True)
@@ -406,7 +406,7 @@ def test_graphql_mutations_only_with_writes() -> None:
     ],
 )
 def test_graphql_bodies_pass_the_visibility_guard(variables: dict[str, Any]) -> None:
-    """REQ-041: visibility keys in GraphQL variables or their input are refused."""
+    """REQ-034: visibility keys in GraphQL variables or their input are refused."""
     api = github.make_api("tok", writes=True)
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         github.graphql(api, repos.REPO_MUTATION, variables)
@@ -428,7 +428,7 @@ def test_graphql_bodies_pass_the_visibility_guard(variables: dict[str, Any]) -> 
     ],
 )
 def test_graphql_errors_fail_like_any_call(answer: Any, message: str) -> None:
-    """REQ-021: GraphQL errors, or an answer without data, raise ApiError."""
+    """REQ-020: GraphQL errors, or an answer without data, raise ApiError."""
     with pytest.raises(ApiError) as err:
         github.graphql(lambda *a: answer, "query { x }", {})
     assert str(err.value) == f"HTTP 0: {message}"
@@ -459,7 +459,8 @@ def graphql_world(
 
 
 def test_graphql_steps_check_and_apply() -> None:
-    """REQ-010, REQ-022: issues, Sponsor and Discussions via one query, set by ID."""
+    """REQ-009, architecture (GraphQL only where REST can't): issues, Sponsor
+    and Discussions via one query, set by ID."""
     state = {
         "issueCreationPolicy": "COLLABORATORS_ONLY",
         "hasSponsorshipsEnabled": True,
@@ -503,7 +504,7 @@ def test_graphql_steps_check_and_apply() -> None:
 
 
 def test_graphql_steps_fail_cleanly() -> None:
-    """REQ-021: a missing repo or node ID fails only its step."""
+    """REQ-020: a missing repo or node ID fails only its step."""
     body = wanted.SPONSORSHIPS()
 
     def nothing(method: str, path: str, body: Any = None) -> Any:
@@ -549,7 +550,7 @@ def budget(product: str, amount: int = 0, stop: bool = True, **kw: Any) -> Any:
 
 
 def test_budgets_checked_by_product() -> None:
-    """REQ-010: every product needs an org budget of $0 that stops usage."""
+    """REQ-009: every product needs an org budget of $0 that stops usage."""
     good = [budget(p) for p in wanted.BUDGET_PRODUCTS()]
     assert orgs.budget_problems(budget_api(good, []), BUDGETS) == []
     found = orgs.budget_problems(
@@ -576,7 +577,7 @@ def test_budgets_checked_by_product() -> None:
 
 
 def test_budgets_updated_in_place_or_created() -> None:
-    """REQ-017, REQ-021: existing budgets are updated with only the fields that
+    """REQ-016, REQ-020: existing budgets are updated with only the fields that
     differ (one already right isn't written), missing ones created."""
     calls: list[tuple[str, str, Any]] = []
     existing = [budget("actions", amount=5), budget("packages")]
@@ -601,7 +602,7 @@ def test_budgets_updated_in_place_or_created() -> None:
 
 
 def test_org_managed_lines_for_budgets_link_and_membership() -> None:
-    """REQ-003, REQ-021: the org's special managed lines check and apply."""
+    """REQ-003, REQ-020: the org's special managed lines check and apply."""
     lines: list[tuple[str, str, list[str]]] = []
 
     def api(method: str, path: str, body: Any = None) -> Any:
@@ -652,7 +653,7 @@ def test_org_managed_lines_for_budgets_link_and_membership() -> None:
 
 
 def test_budgets_match_either_product_field() -> None:
-    """REQ-010, REQ-017: a budget naming its product either way is found."""
+    """REQ-009, REQ-016: a budget naming its product either way is found."""
     from github_settings import orgs
 
     one = {
@@ -686,7 +687,7 @@ RULESETS_REFUSAL = "Upgrade to GitHub Team to enable this feature."
 
 
 def test_plan_limits_turn_refusals_into_skip_lines() -> None:
-    """REQ-005: a refusal the table lists for its endpoint is a skip naming the
+    """REQ-004: a refusal the table lists for its endpoint is a skip naming the
     plan; any other refusal, or one without a path, still fails."""
     limited = ApiError(403, RULESETS_REFUSAL, "/orgs/o/rulesets?per_page=100")
     assert github.plan_limit(limited) == (
@@ -710,7 +711,7 @@ def test_plan_limits_turn_refusals_into_skip_lines() -> None:
 
 
 def test_every_api_error_names_its_path() -> None:
-    """REQ-005: naming_paths fills in the path the plan-limit table needs."""
+    """REQ-004: naming_paths fills in the path the plan-limit table needs."""
 
     def api(method: str, path: str, body: Any = None) -> Any:
         raise ApiError(404, "Not Found", "/kept" if path == "/a" else "")
@@ -745,7 +746,7 @@ def test_every_api_error_names_its_path() -> None:
 def test_change_guard_refuses_what_the_tool_never_does(
     method: str, path: str, body: Any
 ) -> None:
-    """REQ-041: no odd method, GET body, transfer, delete, rename or wider
+    """REQ-034: no odd method, GET body, transfer, delete, rename or wider
     mutation reaches GitHub, even with writes."""
     api = github.make_api("tok", writes=True)
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
@@ -764,7 +765,7 @@ def test_change_guard_refuses_what_the_tool_never_does(
 def test_network_errors_and_odd_answers_fail_the_call(
     effect: Any, message: str
 ) -> None:
-    """REQ-021: a network error or an answer that isn't JSON raises ApiError."""
+    """REQ-020: a network error or an answer that isn't JSON raises ApiError."""
     with (
         mock.patch("urllib.request.urlopen", side_effect=effect),
         pytest.raises(ApiError) as err,
@@ -775,7 +776,7 @@ def test_network_errors_and_odd_answers_fail_the_call(
 
 
 def test_webhooks_need_the_allowlist_and_tls() -> None:
-    """REQ-009: a hook not allowlisted, or with TLS verification off, fails."""
+    """REQ-008: a hook not allowlisted, or with TLS verification off, fails."""
     hooks: list[dict[str, Any]] = [
         {"config": {"url": "https://ok", "insecure_ssl": "0"}},
         {"config": {"url": "https://ok", "insecure_ssl": 1}},
@@ -788,7 +789,7 @@ def test_webhooks_need_the_allowlist_and_tls() -> None:
 
 
 def test_dependabot_access_drops_repos_not_allowed() -> None:
-    """REQ-014: repos Dependabot may read but the policy doesn't list are removed."""
+    """REQ-013: repos Dependabot may read but the policy doesn't list are removed."""
     calls: list[tuple[str, str, Any]] = []
     path = "/orgs/o/dependabot/repository-access"
     listed = {
@@ -817,7 +818,7 @@ def test_dependabot_access_drops_repos_not_allowed() -> None:
 
 
 def test_ip_allow_list_entries_checked_only_when_on() -> None:
-    """REQ-009: an IP allow list that's on may hold only allowed_ip_entries."""
+    """REQ-008: an IP allow list that's on may hold only allowed_ip_entries."""
     entries = {"nodes": [{"name": "office"}], "totalCount": 1}
 
     def org_with(setting: str) -> github.Api:
@@ -831,7 +832,7 @@ def test_ip_allow_list_entries_checked_only_when_on() -> None:
 
 
 def test_org_secret_repos_for_selected_secrets() -> None:
-    """REQ-009, REQ-021: secrets and variables shared with selected repos name
+    """REQ-008, REQ-020: secrets and variables shared with selected repos name
     them; Codespaces' 404 means the org has none, and any other refusal (a 409
     included) fails."""
     base = "/orgs/o"
@@ -874,7 +875,7 @@ def test_org_secret_repos_for_selected_secrets() -> None:
 
 
 def test_attachment_and_attach_edges() -> None:
-    """REQ-019, REQ-020: a detached configuration fails; a repo without an id
+    """REQ-018, REQ-019: a detached configuration fails; a repo without an id
     can't be attached."""
     found = {"status": "detached", "configuration": {"name": "B"}}
     assert repos.attachment_problems(found, "B") == [
@@ -891,7 +892,7 @@ def test_attachment_and_attach_edges() -> None:
 
 
 def test_account_two_factor_and_profile_edges() -> None:
-    """REQ-004, REQ-014: an unseen 2FA state says so; a profile already right
+    """REQ-001, REQ-013: an unseen 2FA state says so; a profile already right
     isn't written."""
     audits = dict(account.personal_audits(lambda *a: [], {}, []))
     assert audits["two-factor authentication"]() == ["this token can't see it"]
@@ -902,7 +903,7 @@ def test_account_two_factor_and_profile_edges() -> None:
 
 
 def test_cli_edges_fail_one_line_each(caplog: pytest.LogCaptureFixture) -> None:
-    """REQ-021: an unreadable account, org list, repo list or named repo fails
+    """REQ-020: an unreadable account, org list, repo list or named repo fails
     its line; the run goes on where it can."""
     caplog.set_level(logging.INFO)
     answers = base_answers()
@@ -916,7 +917,7 @@ def test_cli_edges_fail_one_line_each(caplog: pytest.LogCaptureFixture) -> None:
 
 
 def test_unknown_fields_fail_the_run() -> None:
-    """REQ-029: a field the snapshot doesn't know fails, naming it."""
+    """REQ-025: a field the snapshot doesn't know fails, naming it."""
     lines, patch = recorded(cli)
     with patch, mock.patch.object(cli, "heading"):
         assert cli.unknown_fields() == 0
@@ -966,7 +967,7 @@ def tiny_schema(extra: str = "") -> str:
 def test_check_and_update_api_snapshots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """REQ-030, REQ-031, REQ-032: --update-api-snapshot writes both snapshots;
+    """REQ-026, REQ-027: --update-api-snapshot writes both snapshots;
     --check-api passes on them and fails on any change or failed download."""
     caplog.set_level(logging.INFO)
     monkeypatch.setattr(apicheck, "SNAPSHOT_PATH", tmp_path / "rest.json")
@@ -991,7 +992,7 @@ def test_check_and_update_api_snapshots(
 
 
 def test_downloads_are_capped_and_parsed() -> None:
-    """REQ-030, REQ-031: downloads stop at their size cap; the description
+    """REQ-026: downloads stop at their size cap; the description
     must be a JSON object and the schema UTF-8 text."""
 
     def answer(*_: Any, **__: Any) -> Response:
@@ -1009,7 +1010,7 @@ def test_downloads_are_capped_and_parsed() -> None:
 
 
 def test_description_edges() -> None:
-    """REQ-030: $refs, nesting, arrays and odd content in the description."""
+    """REQ-026: $refs, nesting, arrays and odd content in the description."""
     spec: dict[str, Any] = {
         "loop": {"$ref": "#/loop"},
         "s": {"properties": {"x": {}}},
@@ -1059,7 +1060,7 @@ def test_description_edges() -> None:
 
 
 def test_graphql_schema_language_is_read() -> None:
-    """REQ-031: descriptions, arguments, defaults, directives, extensions and
+    """REQ-026: descriptions, arguments, defaults, directives, extensions and
     definitions without fields all read; a broken schema is refused."""
     text = '''
     schema { query: Query }
@@ -1108,7 +1109,7 @@ def test_graphql_schema_language_is_read() -> None:
 
 
 def test_snapshot_comparisons_name_each_change() -> None:
-    """REQ-030, REQ-031: every endpoint, field, type and mutation added or gone."""
+    """REQ-026: every endpoint, field, type and mutation added or gone."""
     old = {"endpoints": ["PUT /a"], "fields": {"/r": ["x"]}, "bodies": {}}
     new = {
         "endpoints": ["PUT /b"],
@@ -1134,7 +1135,7 @@ def test_snapshot_comparisons_name_each_change() -> None:
 
 
 def test_live_answers_matched_to_templates() -> None:
-    """REQ-029: {path} takes the rest, the most literal template wins, and
+    """REQ-025: {path} takes the rest, the most literal template wins, and
     answer keys come from objects and lists of objects."""
     templates = ["/repos/{owner}/{repo}/contents/{path}", "/repos/{owner}/{repo}/{x}"]
     assert apicheck.match("/repos/o/r/contents/a/b", templates) == templates[0]
@@ -1181,7 +1182,7 @@ FREE_ONLY = {"advanced_security": "disabled", "dependabot_alerts": "enabled"}
 
 
 def test_attach_left_out_where_github_refuses() -> None:
-    """REQ-005, REQ-019: archived repos aren't attached, and a private repo of a
+    """REQ-004, REQ-018: archived repos aren't attached, and a private repo of a
     Free org skips by plan when the configuration has paid features."""
     path = "/code-security-configuration"
     base = "/repos/o/r"
@@ -1214,7 +1215,7 @@ def test_attach_left_out_where_github_refuses() -> None:
 
 
 def test_attach_reads_the_status_back() -> None:
-    """REQ-019: an attach GitHub reports as failed fails; one under way passes."""
+    """REQ-018: an attach GitHub reports as failed fails; one under way passes."""
     path = "/code-security-configuration"
     public = {"id": 9, "visibility": "public"}
     with pytest.raises(ApiError, match="failed"):
@@ -1227,7 +1228,7 @@ def test_attach_reads_the_status_back() -> None:
 
 
 def test_org_oidc_default_only_with_githubs_message() -> None:
-    """REQ-021: GitHub's "no template" 404, or a 200 without claim keys (with
+    """REQ-020: GitHub's "no template" 404, or a 200 without claim keys (with
     or without a body), means the default claim; any other 404 fails. The
     org's immutable-subject flag is never read or sent."""
     path = "/orgs/o/actions/oidc/customization/sub"
@@ -1281,7 +1282,7 @@ def spaces_api(count: int, fail: int = 0) -> github.Api:
 
 
 def test_copilot_space_collaborators(monkeypatch: pytest.MonkeyPatch) -> None:
-    """REQ-009: every Space's people and teams, as SPACE: ACTOR; a full page
+    """REQ-008: every Space's people and teams, as SPACE: ACTOR; a full page
     says more weren't read; a refusal fails, in the app run too."""
     assert github.space_collaborators(spaces_api(1), "/orgs/o") == [
         "S0: eve",
@@ -1305,7 +1306,7 @@ def test_copilot_space_collaborators(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_secret_pattern_overrides_count_by_name() -> None:
-    """REQ-009: the org's patterns and every override (a setting unlike its
+    """REQ-008: the org's patterns and every override (a setting unlike its
     default) are named."""
     configs = {
         "provider_pattern_overrides": [
@@ -1336,7 +1337,7 @@ def test_secret_pattern_overrides_count_by_name() -> None:
 def test_copilot_code_review_policy_runner_and_effort(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """REQ-010, REQ-014: the review policy and its runner, and the default
+    """REQ-009, REQ-013: the review policy and its runner, and the default
     effort ("" clears it to GitHub's default), are checked and set."""
     review = {
         "state": "disabled",
@@ -1403,7 +1404,7 @@ def test_copilot_code_review_policy_runner_and_effort(
 def test_app_run_skips_what_no_read_only_app_can_read(
     label: str, preference: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """REQ-027: reads needing write or admin access, and the banner (no app
+    """REQ-021: reads needing write or admin access, and the banner (no app
     permission), skip in the app run without a read; the terminal run reads."""
     calls: list[str] = []
 
@@ -1427,7 +1428,7 @@ def test_app_run_skips_what_no_read_only_app_can_read(
 def test_app_run_skips_steps_whose_read_needs_write(
     path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """REQ-027: the creation cap and Code quality need write access to read, so
+    """REQ-021: the creation cap and Code quality need write access to read, so
     the app run skips them without a read (the org's cap too)."""
     monkeypatch.setitem(github.RUN, "app", True)
     with pytest.raises(github.Skip):
@@ -1449,7 +1450,7 @@ CODE_SCANNING_OFF = (
 
 @pytest.mark.parametrize("apply", [False, True])
 def test_private_free_repo_skips_rulesets_and_code_scanning(apply: bool) -> None:
-    """REQ-005: on a private Free repo, every ruleset line and CodeQL default
+    """REQ-004: on a private Free repo, every ruleset line and CodeQL default
     setup skip by plan, and --apply never writes a ruleset there."""
     calls: list[tuple[str, str]] = []
 
@@ -1484,7 +1485,7 @@ WANT_SA = {
 
 
 def test_private_repo_without_secret_protection_leaves_it_out() -> None:
-    """REQ-005: a private repo whose answer lacks the secret scanning keys
+    """REQ-004: a private repo whose answer lacks the secret scanning keys
     neither checks nor sends them; a public repo missing them still fails."""
     private = {"visibility": "private", "security_and_analysis": {}}
     assert repos.without_absent(WANT_SA, private) == {"has_wiki": False}
@@ -1511,7 +1512,7 @@ def test_private_repo_without_secret_protection_leaves_it_out() -> None:
 
 @pytest.mark.parametrize("visibility", ["private", "public"])
 def test_secret_protection_skip_line_only_when_left_out(visibility: str) -> None:
-    """REQ-005: the left-out features get one plan skip line, only then."""
+    """REQ-004: the left-out features get one plan skip line, only then."""
 
     def api(method: str, path: str, body: Any = None) -> Any:
         if path == "/repos/me/p":
@@ -1532,7 +1533,7 @@ def test_secret_protection_skip_line_only_when_left_out(visibility: str) -> None
 
 
 def test_allowed_sources_while_actions_not_selected() -> None:
-    """REQ-021: a 409 on the allowed sources means Actions isn't limited to
+    """REQ-020: a 409 on the allowed sources means Actions isn't limited to
     "selected" yet: the line fails saying so; other refusals still raise."""
 
     def refusing(status: int) -> github.Api:
@@ -1554,7 +1555,7 @@ def test_allowed_sources_while_actions_not_selected() -> None:
 
 
 def test_dependabot_default_level_unset_is_a_plan_skip() -> None:
-    """REQ-005: a null default_level (no Enterprise Cloud) is a plan skip; repos
+    """REQ-004: a null default_level (no Enterprise Cloud) is a plan skip; repos
     that aren't allowed still fail; a set level is compared."""
     path = "/orgs/o/dependabot/repository-access"
     want = {"default_level": "public"}
@@ -1570,7 +1571,7 @@ def test_dependabot_default_level_unset_is_a_plan_skip() -> None:
 
 
 def test_agents_lists_left_unread_while_the_cloud_agent_is_off() -> None:
-    """REQ-021: an org whose cloud agent is off answers 404 for every Agents
+    """REQ-020: an org whose cloud agent is off answers 404 for every Agents
     list, so they aren't read (the permission read once per org); with it on,
     or unreadable, they're read and a 404 fails."""
     calls: list[str] = []
@@ -1616,7 +1617,7 @@ def test_agents_lists_left_unread_while_the_cloud_agent_is_off() -> None:
 
 
 def test_patches_send_only_what_differs() -> None:
-    """REQ-014: a PATCH sends only the differing fields (GitHub refused an
+    """REQ-013: a PATCH sends only the differing fields (GitHub refused an
     unchanged severity filter) and nothing when all match; PUTs send all."""
     have = {"severity_filter": "no_filter", "custom_instructions_enabled": False}
     want = {"severity_filter": "no_filter", "custom_instructions_enabled": True}

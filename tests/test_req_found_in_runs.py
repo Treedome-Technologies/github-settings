@@ -1,5 +1,5 @@
-"""Requirement tests for answers a real check-only run met: REQ-005, REQ-010,
-REQ-014."""
+"""Requirement tests for answers a real check-only run met: REQ-004, REQ-009,
+REQ-013."""
 
 import re
 from typing import Any
@@ -49,7 +49,7 @@ def blob(item: Any) -> str:
 def test_private_repo_without_secret_scanning_keys_is_a_plan_skip(
     gs: Harness,
 ) -> None:
-    """REQ-005: a private repo whose answer lacks the secret scanning keys (as on
+    """REQ-004: a private repo whose answer lacks the secret scanning keys (as on
     GitHub Free) doesn't fail its settings line for them, and gets a skip line."""
     want = wanted.POLICY()["repo"]["security_and_analysis"]
     assert gs.run([], world(want)).one("octo-user/priv", MERGE)[1] == "✔"
@@ -63,7 +63,7 @@ def test_private_repo_without_secret_scanning_keys_is_a_plan_skip(
 def test_private_repo_without_secret_scanning_keys_gets_no_write(
     gs: Harness,
 ) -> None:
-    """REQ-005: --apply sends a private repo no secret scanning setting GitHub
+    """REQ-004: --apply sends a private repo no secret scanning setting GitHub
     left out of its answer."""
     fake = world(WITHOUT_SECRET_KEYS)
     gs.run(["--apply"], fake)
@@ -74,7 +74,7 @@ def test_private_repo_without_secret_scanning_keys_gets_no_write(
 
 
 def test_public_repo_without_secret_scanning_keys_fails(gs: Harness) -> None:
-    """REQ-010: a public repo whose answer lacks the secret scanning keys fails."""
+    """REQ-009: a public repo whose answer lacks the secret scanning keys fails."""
     r = gs.run([], world(WITHOUT_SECRET_KEYS))
     item = r.one("octo-user/pub", MERGE)
     assert item[1] == "✘", item
@@ -111,7 +111,7 @@ def actions_world() -> FakeGitHub:
 def test_allowed_sources_fail_with_a_reason_when_actions_allow_all(
     gs: Harness,
 ) -> None:
-    """REQ-010: GitHub's 409 on the allowlist of a repo that allows every action
+    """REQ-009: GitHub's 409 on the allowlist of a repo that allows every action
     fails the line with a reason, not as a read error."""
     assert wanted.SELECTED_ACTIONS()["allowed_actions"] == "selected"
     r = gs.run([], actions_world())
@@ -122,7 +122,7 @@ def test_allowed_sources_fail_with_a_reason_when_actions_allow_all(
 
 
 def test_allowed_sources_set_after_actions_made_selected(gs: Harness) -> None:
-    """REQ-014: --apply sets the repo's Actions to "selected" before its
+    """REQ-013: --apply sets the repo's Actions to "selected" before its
     allowlist, which GitHub refuses until then."""
     fake = actions_world()
     r = gs.run(["--apply"], fake)
@@ -146,7 +146,7 @@ DEPENDABOT = "Dependabot repository access"
 
 
 def test_dependabot_default_level_off_policy_is_set_by_apply(gs: Harness) -> None:
-    """REQ-010, REQ-014: a default level that isn't the policy's fails with a
+    """REQ-009, REQ-013: a default level that isn't the policy's fails with a
     reason, and --apply sets it through the default-level endpoint."""
     want = wanted.POLICY()["org"]["dependabot_repository_access"]["default_level"]
     answer = {"default_level": "internal", "accessible_repositories": []}
@@ -161,7 +161,7 @@ def test_dependabot_default_level_off_policy_is_set_by_apply(gs: Harness) -> Non
 
 
 def test_dependabot_default_level_at_policy_passes(gs: Harness) -> None:
-    """REQ-010: the policy's default level passes."""
+    """REQ-009: the policy's default level passes."""
     item = gs.run([], FakeGitHub()).one(ORG, DEPENDABOT)
     assert item[1] == "✔", item
 
@@ -170,7 +170,7 @@ def test_dependabot_default_level_at_policy_passes(gs: Harness) -> None:
 def test_dependabot_default_level_on_free_is_a_plan_skip(
     gs: Harness, argv: list[str]
 ) -> None:
-    """REQ-005: on a Free org the default level reads null and GitHub answers 404
+    """REQ-004: on a Free org the default level reads null and GitHub answers 404
     to setting it; the line is a skip naming GitHub Enterprise Cloud."""
     r = gs.run(argv, free_plan())
     item = r.one(ORG, DEPENDABOT)
@@ -178,7 +178,7 @@ def test_dependabot_default_level_on_free_is_a_plan_skip(
     assert "enterprise cloud" in blob(item), item
 
 
-# Plans seen in GitHub's answer (REQ-005's second sentence) --------------------
+# Plans seen in GitHub's answer (REQ-004's second sentence) --------------------
 
 INSIGHTS = "members_can_view_dependency_insights"
 
@@ -192,7 +192,7 @@ def org_answer(plan: str, **changes: Any) -> dict[str, Any]:
 
 @pytest.mark.parametrize("plan", ["free", "team"])
 def test_dependency_insights_skipped_on_free_and_team(gs: Harness, plan: str) -> None:
-    """REQ-005: on GitHub Free or Team the dependency insights line is a skip
+    """REQ-004: on GitHub Free or Team the dependency insights line is a skip
     naming Enterprise Cloud, whatever the answer; the other manual settings are
     still checked."""
     want = wanted.POLICY()["org"]["manual_settings"]
@@ -214,7 +214,7 @@ def test_dependency_insights_skipped_on_free_and_team(gs: Harness, plan: str) ->
 def test_dependency_insights_checked_on_other_plans(
     gs: Harness, flip: bool, mark: str
 ) -> None:
-    """REQ-005: on any other plan the dependency insights setting is checked."""
+    """REQ-004: on any other plan the dependency insights setting is checked."""
     want = wanted.POLICY()["org"]["manual_settings"][INSIGHTS]
     answer = org_answer("enterprise", **{INSIGHTS: want != flip})
     r = gs.run([], FakeGitHub(routes={r"^/orgs/acme$": answer}))
@@ -226,7 +226,7 @@ COPILOT_POLICIES = "Copilot policies"
 
 
 def test_copilot_policies_skipped_while_seats_unconfigured(gs: Harness) -> None:
-    """REQ-005: Copilot billing answering seat management "unconfigured" (a Free
+    """REQ-004: Copilot billing answering seat management "unconfigured" (a Free
     org, though plan_type reads "business") makes the Copilot policies line a
     skip naming Copilot Business."""
     r = gs.run([], FakeGitHub(routes={BILLING: FREE_COPILOT_BILLING}))
@@ -239,7 +239,7 @@ def test_copilot_policies_skipped_while_seats_unconfigured(gs: Harness) -> None:
 def test_copilot_policies_checked_while_seats_configured(
     gs: Harness, seats: str
 ) -> None:
-    """REQ-005: any other seat management value means the Copilot policies are
+    """REQ-004: any other seat management value means the Copilot policies are
     checked: the Free answer's other values fail, the policy's pass."""
     off = {**FREE_COPILOT_BILLING, "seat_management_setting": seats}
     r = gs.run([], FakeGitHub(routes={BILLING: off}))
@@ -256,7 +256,7 @@ def test_copilot_policies_checked_while_seats_configured(
 def test_free_org_plan_lines_skip_and_are_never_written(
     gs: Harness, argv: list[str]
 ) -> None:
-    """REQ-005, REQ-002: a Free-plan run with the example policy skips both lines,
+    """REQ-004, REQ-002: a Free-plan run with the example policy skips both lines,
     doesn't fail them, and writes neither."""
     fake = free_plan()
     r = gs.run(argv, fake)
@@ -281,7 +281,7 @@ AGENT_LINES = [
 def test_agents_lists_not_read_while_the_coding_agent_is_off(
     gs: Harness, argv: list[str]
 ) -> None:
-    """REQ-005, REQ-021: with the org's coding agent off, GitHub answers 404 on
+    """REQ-004, REQ-020: with the org's coding agent off, GitHub answers 404 on
     the org's and org repos' Agents secrets and variables; those aren't asked
     for, and the lines pass when their other lists match the policy."""
     fake = FakeGitHub()
@@ -298,7 +298,7 @@ def test_agents_lists_not_read_while_the_coding_agent_is_off(
 
 
 def test_agents_404_fails_while_the_coding_agent_is_on(gs: Harness) -> None:
-    """REQ-021: with the org's coding agent on, a 404 on its Agents lists fails."""
+    """REQ-020: with the org's coding agent on, a 404 on its Agents lists fails."""
     fake = FakeGitHub()
     fake.agent_repos = "all"
     assert gs.run([], fake).one(ORG, "secrets (")[1] == "✔"
@@ -339,7 +339,7 @@ def empty_object(fake: Any, path: str) -> Any:
 def test_org_oidc_default_claim_passes_on_either_answer(
     gs: Harness, answer: Any, argv: list[str]
 ) -> None:
-    """REQ-010, REQ-006: the org's default OIDC claim passes on either answer
+    """REQ-009, REQ-005: the org's default OIDC claim passes on either answer
     GitHub gives for it, the line never mentions the unreadable immutable claim,
     and --apply sends the org's claim nothing."""
     assert wanted.POLICY()["org"]["oidc_default_subject"] is True
@@ -365,7 +365,7 @@ def sent_keys(fake: FakeGitHub, path: str) -> set[str]:
 
 
 def test_apply_sends_only_the_differing_copilot_review_setting(gs: Harness) -> None:
-    """REQ-014: --apply changes a repo's Copilot code review settings by sending
+    """REQ-013: --apply changes a repo's Copilot code review settings by sending
     only the field that differs; GitHub may refuse one that already matches."""
     path = "/repos/octo-user/pub/copilot/code-review/settings"
     rp = wanted.POLICY()["repo"]
@@ -383,7 +383,7 @@ def test_apply_sends_only_the_differing_copilot_review_setting(gs: Harness) -> N
 
 
 def test_apply_sends_only_the_differing_creation_cap_field(gs: Harness) -> None:
-    """REQ-014: --apply changes a public repo's pull request creation cap by
+    """REQ-013: --apply changes a public repo's pull request creation cap by
     sending the field that differs (and "enabled", which GitHub requires)."""
     path = "/repos/octo-user/pub/interaction-limits/pulls/creation-cap"
     current = dict(wanted.POLICY()["repo"]["pr_creation_cap"])
@@ -396,7 +396,7 @@ def test_apply_sends_only_the_differing_creation_cap_field(gs: Harness) -> None:
 
 
 def test_apply_sends_only_the_differing_repo_setting(gs: Harness) -> None:
-    """REQ-014: --apply changes a repo's merge, branch and feature settings by
+    """REQ-013: --apply changes a repo's merge, branch and feature settings by
     sending only the field that differs."""
     fake = world(wanted.POLICY()["repo"]["security_and_analysis"])
     assert gs.run([], fake).one("octo-user/pub", MERGE)[1] == "✔"

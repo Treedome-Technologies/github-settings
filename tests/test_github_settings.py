@@ -45,7 +45,7 @@ class FakeApi:
 
 
 class VisibilityGuardTests(unittest.TestCase):
-    """REQ-041: The tool must never change visibility, however it's called."""
+    """REQ-034: The tool must never change visibility, however it's called."""
 
     def test_api_refuses_visibility_keys(self) -> None:
         api = github.make_api("t", writes=True)
@@ -74,7 +74,7 @@ class VisibilityGuardTests(unittest.TestCase):
 
 
 class DiffTests(unittest.TestCase):
-    """REQ-010: diff() decides what --report calls drift."""
+    """REQ-009: diff() decides what --report calls drift."""
 
     def test_matching_subset_has_no_diff(self) -> None:
         self.assertEqual(
@@ -118,7 +118,7 @@ class DiffTests(unittest.TestCase):
 
 
 class PlanTests(unittest.TestCase):
-    """REQ-010: who gets which Actions policy (GitHub Free differs)."""
+    """REQ-009: who gets which Actions policy (GitHub Free differs)."""
 
     def paths(self, is_public: bool, is_org: bool) -> dict[str, Any]:
         return {
@@ -188,7 +188,7 @@ class SummaryTests(unittest.TestCase):
 
 
 class CodeqlLanguagesTests(unittest.TestCase):
-    """REQ-010: CodeQL scans exactly the repo's languages, plus actions."""
+    """REQ-009: CodeQL scans exactly the repo's languages, plus actions."""
 
     def test_languages_follow_the_code(self) -> None:
         api = FakeApi(
@@ -219,7 +219,7 @@ class CodeqlLanguagesTests(unittest.TestCase):
 
 
 class WorkflowUsesTests(unittest.TestCase):
-    """REQ-010: Repos may only call the shared .github reusable workflows at @main."""
+    """REQ-009: Repos may only call the shared .github reusable workflows at @main."""
 
     def test_only_shared_workflows_at_main_pass(self) -> None:
         text = """jobs:
@@ -361,7 +361,7 @@ def fake_api(responses: dict[str, Any]) -> Api:
 
 
 class NewChecksTests(unittest.TestCase):
-    """REQ-008, REQ-009: the audit-added checks find what they look for."""
+    """REQ-007, REQ-008: the audit-added checks find what they look for."""
 
     def test_classic_protection_skips_ruleset_only_branches(self) -> None:
         api = fake_api(
@@ -472,7 +472,7 @@ class NewChecksTests(unittest.TestCase):
         self.assertEqual(found, ["me:npm/new (public, not allowlisted)"])
 
     def test_archived_repo_is_checked_but_never_changed(self) -> None:
-        # REQ-012: --apply only checks an archived repo.
+        # REQ-011: --apply only checks an archived repo.
         info = {
             "name": "r",
             "archived": True,
@@ -509,7 +509,7 @@ class SettingsInventoryTests(unittest.TestCase):
 
 
 class TargetsTests(unittest.TestCase):
-    """REQ-010: targets() works out each repo's required checks and approvals."""
+    """REQ-009: targets() works out each repo's required checks and approvals."""
 
     def setUp(self) -> None:
         # The owner's kind of setup: one shared check, old prefixes ignored, and
@@ -591,7 +591,7 @@ class TargetsTests(unittest.TestCase):
 
 
 class OrgManualSettingsTests(unittest.TestCase):
-    """REQ-010: Browser-only org settings point to the page where they're changed."""
+    """REQ-009: Browser-only org settings point to the page where they're changed."""
 
     def test_each_setting_names_its_settings_page(self) -> None:
         labels = {key: label for label, key, _ in orgs.manual_labels()}
@@ -626,7 +626,7 @@ class OrgManualSettingsTests(unittest.TestCase):
 
 
 class OutputTests(unittest.TestCase):
-    """REQ-013, REQ-015, REQ-016: check by default; colors only on a terminal."""
+    """REQ-012, REQ-014, REQ-015: check by default; colors only on a terminal."""
 
     def test_check_is_default_and_apply_is_opt_in(self) -> None:
         self.assertIsNone(cli.parse_args([]).apply)
@@ -643,7 +643,7 @@ class OutputTests(unittest.TestCase):
                 cli.parse_args(["--apply", bad])
 
     def test_apply_one_covers_any_repo_the_policy_doesnt_skip(self) -> None:
-        # REQ-008, REQ-011: forks and archived repos like any repo, unless skipped.
+        # REQ-007, REQ-010: forks and archived repos like any repo, unless skipped.
         def info(**kw: Any) -> dict[str, Any]:
             return dict({"full_name": "me/r", "archived": False, "fork": False}, **kw)
 
@@ -680,7 +680,7 @@ class OutputTests(unittest.TestCase):
 
 
 class TokenTests(unittest.TestCase):
-    """REQ-038: The token is only ever typed at a terminal."""
+    """REQ-032: The token is only ever typed at a terminal."""
 
     def test_no_terminal_no_run(self) -> None:
         with (

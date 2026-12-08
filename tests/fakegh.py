@@ -2,8 +2,8 @@
 
 FakeGitHub answers api(method, path, body) calls and records them. Unrouted
 reads answer "nothing configured", or, for the settings the rescope added
-(REQ-004), GitHub's real answer shape holding the example policy's values.
-The org's code security configuration (REQ-018 to REQ-020) is kept between
+(REQ-001), GitHub's real answer shape holding the example policy's values.
+The org's code security configuration (REQ-017 to REQ-019) is kept between
 calls. GraphQL queries are answered field by field, whatever their shape.
 Shim lets the real make_api run against it.
 """
@@ -119,7 +119,7 @@ def all_names() -> set[str]:
     return {ME, ORG} | {r["full_name"] for rs in default_repos().values() for r in rs}
 
 
-# The org's code security configuration (REQ-018 to REQ-020) --------------------
+# The org's code security configuration (REQ-017 to REQ-019) --------------------
 
 GLOBAL_CONFIG_ID = 17  # GitHub's own "GitHub recommended" configuration
 CONFIG_ID = 21  # the org's own configuration, in the default world
@@ -180,7 +180,7 @@ def policy_config(changes: dict[str, Any] | None = None) -> dict[str, Any]:
     return config(CONFIG_ID, {**wanted.CODE_SECURITY_FIELDS(), **(changes or {})})
 
 
-# Default answers for the settings the rescope added (REQ-004) -----------------
+# Default answers for the settings the rescope added (REQ-001) -----------------
 
 REPO_PATH = r"^/repos/[^/]+/[^/]+"
 ORG_PATH = r"^/orgs/[^/]+"
@@ -914,7 +914,7 @@ def populated(installation: str | None = None) -> FakeGitHub:
     return FakeGitHub(repos=repos, routes=routes, installation=installation)
 
 
-# GitHub Free (REQ-005) -----------------------------------------------------------
+# GitHub Free (REQ-004) -----------------------------------------------------------
 
 PAYMENT = (
     "Please ensure your account has a valid payment method on file to access "
