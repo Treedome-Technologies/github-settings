@@ -168,7 +168,7 @@ def test_nothing_changed_without_apply(gs: Harness, ci: bool) -> None:
     """REQ-012, REQ-017, REQ-018: without --apply nothing is created, changed,
     made default or attached; the lines fail instead."""
     if ci:
-        make = gs.ci(world=lambda owner: missing_for(owner))
+        make = gs.ci(world=missing_for)
         r = gs.run(["--ci"], make_api=make)
         fakes = list(gs.fakes.values())
     else:
