@@ -30,7 +30,7 @@ Each row holds one requirement with one keyword, so it can be tested on its own.
 | REQ-006 | When the policy turns preference checks off, the tool SHALL leave out every Preferences setting, printing one line per account, org and repo saying so. | `check_preferences = false`. Security and privacy settings are always checked |
 | REQ-007 | The tool SHALL treat every repo alike, except where the policy gives a setting different values for public and private repos, for account and org repos, or for a named repo. | Forks and templates included |
 | REQ-008 | For each list setting (people, keys, secrets, variables, apps, packages, gists), the tool SHALL fail every entry the policy doesn't allow. | |
-| REQ-009 | Every wanted value SHALL come from the policy. | |
+| REQ-009 | The tool SHALL take the value it wants for each GitHub setting, and each allowlist, from the policy, never from its own code. | The code keeps only facts about GitHub (architecture.md → Code or policy) |
 | REQ-010 | When the policy says to skip forks, or archived repos, the tool SHALL leave those repos out of the run, printing one line naming each. | `skip_forks`, `skip_archived` |
 | REQ-011 | The tool SHALL NOT try to change an archived repo. | GitHub refuses; it's still checked unless skipped |
 
