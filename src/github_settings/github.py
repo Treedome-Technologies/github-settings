@@ -142,7 +142,7 @@ MUTATION_INPUT = {
 # endpoint template: (status, message, what the plan needs). A refusal matches
 # only with that exact status and message; a bare "Not Found" is listed only
 # for the org endpoints that answer a plan limit that way. Seen with a
-# read-only probe of a Free account and org on 2026-12-05; any other refusal
+# read-only probe of a Free account and org; any other refusal
 # fails.
 NOT_FOUND = "Not Found"
 PAYMENT = (
@@ -205,12 +205,11 @@ PLAN_LIMITS: dict[str, tuple[tuple[int, str, str], ...]] = {
     ),
     "/orgs/{org}/copilot/content_exclusion": ((404, NOT_FOUND, "Copilot Business"),),
     # Dependabot's default level picks public or internal; internal repos exist
-    # only on Enterprise Cloud, and a Free org's PUT answers a bare 404 (owner's
-    # --apply, 2026-12-06).
+    # only on Enterprise Cloud, and a Free org's PUT answers a bare 404.
     "/orgs/{org}/dependabot/repository-access/default-level": (
         (404, NOT_FOUND, "GitHub Enterprise Cloud"),
     ),
-    # Private repos on GitHub Free (probed 2026-12-06).
+    # Private repos on GitHub Free.
     "/repos/{owner}/{repo}/rulesets": (
         (
             403,
@@ -334,7 +333,7 @@ def terminal_only(check: Callable[[], list[str]]) -> Callable[[], list[str]]:
 
 
 # GitHub answers 409 to GET .../actions/permissions/selected-actions while the
-# Actions policy allows something other than "selected" (probed 2026-12-06).
+# Actions policy allows something other than "selected".
 NOT_SELECTED = (
     'allowed_actions isn\'t "selected" yet, so there are no allowed sources to '
     "read: the Actions permissions line sets it"

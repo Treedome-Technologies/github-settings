@@ -70,8 +70,7 @@ OIDC_LABEL = "OIDC subject claim"
 
 # GitHub's API can't switch the org between its default claim and a custom
 # template: there's no "use the default" switch for orgs, no way to remove a
-# template, and the policy holds no claim keys to create one (REST
-# description, 2026-12-05).
+# template, and the policy holds no claim keys to create one.
 OIDC_BY_HAND = (
     "the API can't change this: change it by hand (Settings → Actions → OIDC)"
 )
@@ -81,7 +80,7 @@ DEPENDABOT_DEFAULT_SKIP = (
 )
 # Org settings GitHub answers on any plan though their pages exist only on
 # some (REQ-004): dependency insights on Free and Team, and the Copilot
-# policies while seat management is "unconfigured" (probe, 2026-12-07).
+# policies while seat management is "unconfigured".
 INSIGHTS_KEY = "members_can_view_dependency_insights"
 INSIGHTS_PLANS = ("free", "team")
 INSIGHTS_SKIP = "needs GitHub Enterprise Cloud (the org's plan is Free or Team)"
@@ -673,7 +672,7 @@ def dependabot_problems(api: Api, path: str, body: dict[str, Any]) -> list[str]:
     if found.get("default_level") is None:
         # The default level only picks public or internal, and internal repos
         # exist only on Enterprise Cloud; a Free org answers null and refuses
-        # the PUT (owner's probe, 2026-12-06).
+        # the PUT.
         if not extra:
             raise Skip(DEPENDABOT_DEFAULT_SKIP)
         return extra
@@ -1317,7 +1316,7 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
         (
             "verified and approved domains: only allowed_domains",
             # GitHub refuses this and the next two GraphQL reads to app tokens,
-            # even with Administration read (daily check, 2026-12-08).
+            # even with Administration read.
             terminal_only(
                 lambda: unexpected(
                     connection(

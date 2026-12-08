@@ -105,7 +105,7 @@ PAID_SKIP = (
 )
 ARCHIVED_SKIP = "archived: not attached (GitHub refuses changes to archived repos)"
 # A private repo without Secret Protection: GET /repos/OWNER/REPO leaves these
-# security_and_analysis keys out entirely (probed on GitHub Free, 2026-12-06).
+# security_and_analysis keys out entirely on GitHub Free.
 SCANNING_PLAN_SKIP = (
     "secret scanning and push protection: needs Secret Protection (GitHub's "
     "answer for this private repo lacks them)"
