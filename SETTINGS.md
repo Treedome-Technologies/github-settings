@@ -6,7 +6,7 @@ Every setting of a GitHub account, the organizations it administers and their re
 - **reported**: a security or privacy setting the tool reads and passes or fails. A setting the API can read but not change says where to fix it by hand. Lists of people, secrets, variables, apps, packages, gists and keys fail on any name missing from the policy's `allowed_*` lists.
 - **preference**: a setting that doesn't affect security or privacy (what you choose to publish, not who can see it). It's checked like the others, and applied with `--apply` where the API can change it. A policy with `check_preferences = false` leaves every preference row out, with one skip line per account, org and repo.
 
-The "Setting" column is the text the tool prints. `tests/test_github_settings.py` fails if this table and the tool disagree. The "Plan" column says what a setting needs beyond GitHub Free. Where the plan lacks it, GitHub refuses the read or change and the tool prints a skip line instead of failing (REQ-005).
+The "Setting" column is the text the tool prints. `tests/test_github_settings.py` fails if this table and the tool disagree. The "Plan" column says what a setting needs beyond GitHub Free. Where the plan lacks it, GitHub refuses the read or change and the tool prints a skip line instead of failing (REQ-004).
 
 Built from GitHub's REST API description, its GraphQL schema, a read-only probe of a Free account and org, and a walk of every settings page (all 2026-12-05). A new field or write endpoint in GitHub's REST API, or a change to a watched GraphQL type, fails the daily check until it's handled here and in the API snapshots (see the README). Settings no API can read are in their own section at the end; the tool doesn't print them.
 
