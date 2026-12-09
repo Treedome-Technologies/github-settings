@@ -56,7 +56,7 @@ Each row holds one requirement with one keyword, so it can be tested on its own.
 |---|---|---|
 | REQ-021 | In the daily check, the tool SHALL check every owner and repo its app tokens can reach, printing a skip line for each check they can't read. | `--ci` |
 | REQ-022 | The tool SHALL NOT apply in the daily check unless the policy allows it, and SHALL print a warning first when it does. | `--ci --apply` needs `allow_ci_apply = true`; the warning says the run holds a write-capable credential. Not recommended: the CI then holds a credential that can change, and delete, every repo it reaches (README → Security) |
-| REQ-023 | In the daily check, the tool SHALL refuse to start unless its list of app tokens names at least one owner with its token, and holds nothing else. | `GITHUB_SETTINGS_TOKENS`: one `OWNER TOKEN` per line; blank lines are allowed |
+| REQ-023 | In the daily check, the tool SHALL refuse to start unless its list of app tokens names at least one owner with its token, holds nothing else, and every token is a GitHub App installation token. | `GITHUB_SETTINGS_TOKENS`: one `OWNER TOKEN` per line; blank lines are allowed. A token counts as an installation token when GitHub answers its installation's repo list (`GET /installation/repositories`), checked before any other request; a personal token is refused naming its owner's line. A personal token in CI would be a long-lived credential acting as its owner (README → Security) |
 | REQ-024 | In the daily check, the tool SHALL add each owner's and repo's pass, fail and skip counts, and every failed line with its details, to the run's summary page. | The GitHub Actions job summary |
 
 ### 2.4 GitHub changes
@@ -65,7 +65,7 @@ Each row holds one requirement with one keyword, so it can be tested on its own.
 | ID | Requirement | Notes |
 |---|---|---|
 | REQ-025 | The tool SHALL fail any field it doesn't know in GitHub's answer to a watched read. | Watched reads are the `API_READS` endpoints; known fields are those in the REST snapshot, built from GitHub's published REST API description, or in `API_EXTRA_FIELDS` |
-| REQ-026 | The daily check SHALL fail when GitHub's published description of its REST or GraphQL API differs from what the tool knows of it in anything the tool watches. | Compared with the REST and GraphQL snapshots; what's watched is in architecture.md → Design decisions → Snapshots |
+| REQ-026 | The daily check SHALL fail when GitHub's published description of its REST or GraphQL API differs from what the tool knows of it in anything the tool watches. | Compared with the REST and GraphQL snapshots, including whether each watched read is available to GitHub Apps (`enabledForGitHubApps`); what's watched is in architecture.md → Design decisions → Snapshots |
 | REQ-027 | On request, the tool SHALL update what it knows of GitHub's REST and GraphQL APIs from GitHub's published descriptions. | The API update (`--update-api-snapshot`) rebuilds both snapshots |
 
 ### 2.5 Policy
@@ -83,7 +83,7 @@ Each row holds one requirement with one keyword, so it can be tested on its own.
 | ID | Requirement | Notes |
 |---|---|---|
 | REQ-031 | The tool SHALL send tokens only to GitHub's API, including after a redirect. | `https://api.github.com` |
-| REQ-032 | Outside the daily check, the tool SHALL take a token only from a hidden prompt, and SHALL refuse to start a run that needs one unless it's run at a terminal. | Standard input must be a terminal |
+| REQ-032 | Outside the daily check, the tool SHALL take a token only from a hidden prompt, SHALL refuse to start a run that needs one unless it's run at a terminal, and SHALL refuse to start when the token lacks a scope the tool needs, naming each. | Standard input must be a terminal. Scopes from GitHub's `X-OAuth-Scopes` answer header, read on the first request; needed: `repo`, `admin:org`, `admin:org_hook`, `user`, `read:public_key`, `read:ssh_signing_key`, `read:gpg_key`, `read:packages`, `gist`, `codespace` (README → token table), each also met by its parent scope (e.g. `write:packages` for `read:packages`). A token without the header (not a classic token) is refused |
 | REQ-033 | The tool SHALL NOT log any token or write one to disk. | |
 | REQ-034 | The tool SHALL NOT send any request that changes a repo's visibility or archives it. | No request body with a top-level `private`, `visibility` or `archived` key. Visibility is changed by hand only |
 | REQ-035 | The report and the run summary SHALL show text from GitHub literally, never as HTML, Markdown or script. | Text from GitHub can come from other people; as markup it could run script or fake a pass |
