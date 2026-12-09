@@ -1,4 +1,4 @@
-"""Requirement tests REQ-021..REQ-024, REQ-037 (and REQ-002 under --ci): CI."""
+"""Requirement tests REQ-022..REQ-025, REQ-038 (and REQ-002 under --ci): CI."""
 
 import re
 from typing import Any
@@ -25,7 +25,7 @@ from github_settings.github import ApiError
 
 
 def test_ci_checks_every_owner_and_repo_reached(gs: Harness) -> None:
-    """REQ-021: --ci covers each installation's owner and repos, each with its token."""
+    """REQ-022: --ci covers each installation's owner and repos, each with its token."""
     r = gs.run(["--ci"], make_api=gs.ci())
     assert all_names() <= set(r.lines), all_names() - set(r.lines)
     assert not any("/repos/acme/" in c[1] for c in gs.fakes["tok-a"].calls)
@@ -48,7 +48,7 @@ def test_ci_changes_nothing(gs: Harness, world: Any) -> None:
     [["--ci", "--apply"], ["--ci", "--apply", "octo-user/pub"], ["--apply", "--ci"]],
 )
 def test_ci_with_apply_rejected(gs: Harness, argv: list[str]) -> None:
-    """REQ-022: without allow_ci_apply, --ci with --apply stops before any API use."""
+    """REQ-023: without allow_ci_apply, --ci with --apply stops before any API use."""
     gs.mp.setattr(cli, "make_api", gs.ci())
     with pytest.raises(SystemExit) as e:
         cli.main(argv)
@@ -57,12 +57,12 @@ def test_ci_with_apply_rejected(gs: Harness, argv: list[str]) -> None:
 
 
 def span(text: str) -> str:
-    """GitHub text as a Markdown code span, as REQ-035 has the summary show it."""
+    """GitHub text as a Markdown code span, as REQ-036 has the summary show it."""
     return "`" + text.replace("`", "'").replace("\n", " ").replace("|", "\\|") + "`"
 
 
 def test_ci_allows_blank_token_lines(gs: Harness) -> None:
-    """REQ-023: blank lines between OWNER TOKEN lines are allowed."""
+    """REQ-024: blank lines between OWNER TOKEN lines are allowed."""
     r = gs.run(["--ci"], make_api=gs.ci("\nocto-user tok-a\n\nacme tok-b\n"))
     assert {"octo-user", "acme"} <= set(r.lines)
 
@@ -80,7 +80,7 @@ def test_ci_allows_blank_token_lines(gs: Harness) -> None:
     ],
 )
 def test_ci_refuses_bad_token_lines(gs: Harness, tokens: str | None) -> None:
-    """REQ-023: --ci needs an OWNER TOKEN line and no other non-blank lines."""
+    """REQ-024: --ci needs an OWNER TOKEN line and no other non-blank lines."""
     gs.mp.setattr(cli, "make_api", gs.ci(tokens or ""))
     if tokens is None:
         gs.mp.delenv("GITHUB_SETTINGS_TOKENS")
@@ -95,7 +95,7 @@ def test_ci_refuses_bad_token_lines(gs: Harness, tokens: str | None) -> None:
 def test_ci_refuses_a_personal_token(
     gs: Harness, capsys: pytest.CaptureFixture[str], argv: list[str], personal: str
 ) -> None:
-    """REQ-023: --ci refuses to start, before any other request, when a token
+    """REQ-024: --ci refuses to start, before any other request, when a token
     isn't an installation token (GitHub answers its installation's repo list
     with 403), naming that owner's line and never the token."""
     allow_ci_apply(gs)
@@ -121,7 +121,7 @@ def test_ci_refuses_a_personal_token(
 
 @pytest.mark.parametrize("argv", [["--ci"], ["--ci", "--apply"]])
 def test_ci_starts_with_installation_tokens(gs: Harness, argv: list[str]) -> None:
-    """REQ-023: installation tokens, which GitHub answers the repo list for, start
+    """REQ-024: installation tokens, which GitHub answers the repo list for, start
     the run, and that read comes first for each."""
     allow_ci_apply(gs)
     r = gs.run(argv, make_api=gs.ci())
@@ -131,7 +131,7 @@ def test_ci_starts_with_installation_tokens(gs: Harness, argv: list[str]) -> Non
 
 
 def test_ci_skip_lines_name_unreadable_checks(gs: Harness) -> None:
-    """REQ-021: --ci skips account settings, packages and repo Codespaces secrets."""
+    """REQ-022: --ci skips account settings, packages and repo Codespaces secrets."""
     r = gs.run(["--ci"], make_api=gs.ci())
     skips = {
         n: " ".join(i[2] for i in items if i[1] == "-") for n, items in r.lines.items()
@@ -156,7 +156,7 @@ TERMINAL_ONLY = [
 
 
 def test_terminal_only_lists_read_at_the_terminal_skipped_in_ci(gs: Harness) -> None:
-    """REQ-021: blocked users, Codespaces secrets and secret gists are read in a
+    """REQ-022: blocked users, Codespaces secrets and secret gists are read in a
     terminal run, and in --ci are skipped, unread."""
     fake = FakeGitHub()
     r = gs.run([], fake)
@@ -212,7 +212,7 @@ WRITE_ACCESS_READS = [
 def test_ci_skips_what_needs_write_access_to_read(
     gs: Harness, entity: str, label: str, rx: str
 ) -> None:
-    """REQ-021: GitHub lets only write access read these, so --ci prints a skip
+    """REQ-022: GitHub lets only write access read these, so --ci prints a skip
     line for each and never asks for it."""
     r = gs.run(["--ci"], make_api=gs.ci())
     asked = [c[1] for f in gs.fakes.values() for c in f.calls if re.search(rx, c[1])]
@@ -227,7 +227,7 @@ EVIL = {"total_count": 1, "secrets": [{"name": "EVIL", "visibility": "all"}]}
 
 
 def test_ci_leaves_out_org_codespaces_secrets(gs: Harness) -> None:
-    """REQ-021: GitHub Apps can't read an org's Codespaces secrets, so --ci leaves
+    """REQ-022: GitHub Apps can't read an org's Codespaces secrets, so --ci leaves
     that list out of both org secrets lines and never asks for it."""
     r = gs.run(["--ci"], make_api=gs.ci())
     asked = [
@@ -243,7 +243,7 @@ def test_ci_leaves_out_org_codespaces_secrets(gs: Harness) -> None:
 
 @pytest.mark.parametrize("kind", ["actions", "dependabot", "agents"])
 def test_ci_still_checks_the_org_secrets_apps_can_read(gs: Harness, kind: str) -> None:
-    """REQ-021: with the Codespaces list left out, --ci still checks the org's
+    """REQ-022: with the Codespaces list left out, --ci still checks the org's
     other secrets: an unlisted one fails."""
 
     def world(owner: str) -> FakeGitHub:
@@ -257,27 +257,21 @@ def test_ci_still_checks_the_org_secrets_apps_can_read(gs: Harness, kind: str) -
     assert r.one(ORG, ORG_SECRETS)[1] == "✘"
 
 
-@pytest.mark.parametrize(
-    ("answer", "why"),
-    [(EVIL, "unlisted"), (ApiError(404, "Not Found"), "404")],
-)
-def test_terminal_run_reads_org_codespaces_secrets(
-    gs: Harness, answer: Any, why: str
-) -> None:
-    """REQ-020: the terminal run reads the org's Codespaces secrets: an unlisted
-    one fails the org secrets line, and so does a 404."""
+def test_terminal_run_reads_org_codespaces_secrets(gs: Harness) -> None:
+    """REQ-022: unlike --ci, the terminal run reads the org's Codespaces secrets:
+    an unlisted one fails the org secrets line. (A 404 there is REQ-021's.)"""
     ok = FakeGitHub()
     assert gs.run([], ok).one(ORG, ORG_SECRETS)[1] == "✔"
     assert [c for c in ok.calls if re.search(ORG_CODESPACES, c[1])]
-    r = gs.run([], FakeGitHub(routes={rf"{ORG_CODESPACES}(\?|$)": answer}))
-    assert r.one(ORG, ORG_SECRETS)[1] == "✘", why
+    r = gs.run([], FakeGitHub(routes={rf"{ORG_CODESPACES}(\?|$)": EVIL}))
+    assert r.one(ORG, ORG_SECRETS)[1] == "✘"
 
 
 PROPERTY_APPS = "/orgs/acme/properties/installations"
 
 
 def test_ci_skips_custom_property_apps_unread(gs: Harness) -> None:
-    """REQ-021: GitHub Apps can't read which apps may set custom property values
+    """REQ-022: GitHub Apps can't read which apps may set custom property values
     (it needs admin access), so --ci prints a skip line and never asks."""
     r = gs.run(["--ci"], make_api=gs.ci())
     calls = [c[1].split("?")[0] for f in gs.fakes.values() for c in f.calls]
@@ -292,7 +286,7 @@ def test_ci_skips_custom_property_apps_unread(gs: Harness) -> None:
 def test_ci_unreadable_copilot_spaces_fail(
     gs: Harness, status: int, message: str
 ) -> None:
-    """REQ-021, REQ-020: an app can read the org's Copilot Spaces, so a refusal of
+    """REQ-022, REQ-020: an app can read the org's Copilot Spaces, so a refusal of
     the list in --ci fails the collaborators line instead of skipping it."""
 
     def refuse(method: str, path: str, body: Any) -> Any:
@@ -309,7 +303,7 @@ def test_ci_unreadable_copilot_spaces_fail(
 
 
 def test_ci_summary_has_counts_and_every_failure(gs: Harness) -> None:
-    """REQ-024: the run summary has each owner's and repo's pass, fail and skip
+    """REQ-025: the run summary has each owner's and repo's pass, fail and skip
     counts, and every ✘ line."""
     r = gs.run(["--ci"], make_api=gs.ci())
     summary = gs.summary.read_text(encoding="utf-8")
@@ -349,7 +343,7 @@ def test_ci_exit_1_when_a_line_fails(gs: Harness) -> None:
 
 
 def test_ci_checks_installation_repos_past_100(gs: Harness) -> None:
-    """REQ-021: every repo an installation reaches is checked, past the first page."""
+    """REQ-022: every repo an installation reaches is checked, past the first page."""
     many = [repo(f"octo-user/a{i}", archived=True) for i in range(100)]
     late = repo("octo-user/late")
     listing = r"^/installation/repositories.*[?&]page="
@@ -373,7 +367,7 @@ def test_ci_checks_installation_repos_past_100(gs: Harness) -> None:
 def test_bad_token_line_never_echoes_token(
     gs: Harness, capsys: pytest.CaptureFixture[str], line: str
 ) -> None:
-    """REQ-033: refusing a malformed token line doesn't show the token anywhere."""
+    """REQ-034: refusing a malformed token line doesn't show the token anywhere."""
     token = "ghs_SENTINELappTOKEN0123456789"  # noqa: S105 (a fake)
     gs.mp.setattr(cli, "make_api", gs.ci(line.format(t=token)))
     with pytest.raises(SystemExit) as e:
@@ -396,7 +390,7 @@ def allow_ci_apply(gs: Harness) -> None:
     [["--ci", "--apply"], ["--apply", "--ci"], ["--ci", "--apply", "acme/orgpub"]],
 )
 def test_ci_apply_runs_when_the_policy_allows_it(gs: Harness, argv: list[str]) -> None:
-    """REQ-022: with allow_ci_apply = true, --ci --apply starts and changes settings."""
+    """REQ-023: with allow_ci_apply = true, --ci --apply starts and changes settings."""
     allow_ci_apply(gs)
     r = gs.run(argv, make_api=gs.ci())
     assert any(f.changes() for f in gs.fakes.values())
@@ -408,7 +402,7 @@ def test_ci_apply_runs_when_the_policy_allows_it(gs: Harness, argv: list[str]) -
     "argv", [["--ci", "--apply"], ["--ci", "--apply", "acme/orgpub"]]
 )
 def test_ci_apply_warns_first(gs: Harness, argv: list[str]) -> None:
-    """REQ-022: --ci --apply prints its write-capable warning before anything else.
+    """REQ-023: --ci --apply prints its write-capable warning before anything else.
 
     It's the first line of output, logged before any write is sent.
     """
@@ -437,7 +431,7 @@ class Recorder:
 
 
 def test_ci_alone_neither_warns_nor_writes_when_allowed(gs: Harness) -> None:
-    """REQ-022, REQ-012: allow_ci_apply alone changes nothing about a --ci run."""
+    """REQ-023, REQ-012: allow_ci_apply alone changes nothing about a --ci run."""
     allow_ci_apply(gs)
     make = gs.ci()
     shim = gs.wire(make)
@@ -447,7 +441,7 @@ def test_ci_alone_neither_warns_nor_writes_when_allowed(gs: Harness) -> None:
     assert gs.writes == [False, False]
 
 
-# REQ-037 ---------------------------------------------------------------------
+# REQ-038 ---------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -491,10 +485,10 @@ def test_ci_alone_neither_warns_nor_writes_when_allowed(gs: Harness) -> None:
 def test_ci_refuses_unless_its_repo_is_confirmed_not_public(
     gs: Harness, runner: str | None, answer: Any, apply: bool
 ) -> None:
-    """REQ-037: --ci fails closed, before any check, unless its repo is private.
+    """REQ-038: --ci fails closed, before any check, unless its repo is private.
 
     At most the one read of the repo is sent, through its owner's token, after
-    each token's installation read (REQ-023); allow_ci_apply doesn't change that.
+    each token's installation read (REQ-024); allow_ci_apply doesn't change that.
     """
     if apply:
         allow_ci_apply(gs)
@@ -523,7 +517,7 @@ def test_ci_refuses_unless_its_repo_is_confirmed_not_public(
 
 
 def test_ci_refuses_when_its_repo_answer_isnt_json(gs: Harness) -> None:
-    """REQ-037: an unreadable answer about its repo refuses the --ci run."""
+    """REQ-038: an unreadable answer about its repo refuses the --ci run."""
     make = gs.ci()
     make("tok-a").routes = {f"^/repos/{CI_REPO}$": Raw(b"<html>not json</html>")}
     shim = gs.wire(make)
@@ -538,13 +532,13 @@ def test_ci_refuses_when_its_repo_answer_isnt_json(gs: Harness) -> None:
 
 
 def is_installation_read(path: str) -> bool:
-    """Whether a request path is a token's installation read (REQ-023)."""
+    """Whether a request path is a token's installation read (REQ-024)."""
     return path.startswith("/installation/repositories")
 
 
 @pytest.mark.parametrize("owner", [ME, ORG])
 def test_ci_runs_in_a_private_repo(gs: Harness, owner: str) -> None:
-    """REQ-037: a repo its owner's token reads as private lets --ci run."""
+    """REQ-038: a repo its owner's token reads as private lets --ci run."""
     make = gs.ci()
     gs.mp.setenv("GITHUB_REPOSITORY", f"{owner}/{CI_NAME}")
     r = gs.run(["--ci"], make_api=make)

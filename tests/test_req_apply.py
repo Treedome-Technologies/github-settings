@@ -46,7 +46,7 @@ def test_check_of_set_up_world_sends_only_gets(gs: Harness) -> None:
     assert gs.writes == [False]
 
 
-PATH = "/repos/octo-user/pub/topics"  # a write REQ-034 allows with writes on
+PATH = "/repos/octo-user/pub/topics"  # a write REQ-035 allows with writes on
 
 
 @pytest.mark.parametrize("method", ["PUT", "PATCH", "POST", "DELETE"])

@@ -1,7 +1,7 @@
 """
 apicheck
 
-Watches GitHub's APIs for changes (REQ-025 to REQ-027). The REST snapshot
+Watches GitHub's APIs for changes (REQ-026 to REQ-028). The REST snapshot
 holds the answer fields of every GET the tool reads, the endpoints that change
 watched settings, and the request-body fields of their PUTs and PATCHes, built
 from GitHub's published OpenAPI description; the GraphQL snapshot holds the
@@ -52,7 +52,7 @@ BODY_METHODS = ("put", "patch")
 # The report kind of the API sections' headings.
 API_KIND = "API snapshot"
 
-# GitHub's REST API, watched for changes (REQ-025, REQ-026). API_READS: the
+# GitHub's REST API, watched for changes (REQ-026, REQ-027). API_READS: the
 # GETs this tool reads that return settings, as GitHub's path templates; the
 # API snapshot keeps each one's answer fields. Left out: reads that list
 # people, keys, repos, packages, apps, runs, files, gists or issue types (their
@@ -210,7 +210,7 @@ UNWATCHED_CATEGORIES = {
     "search",
 }
 
-# GitHub's GraphQL API, watched for changes (REQ-026): the fields of the
+# GitHub's GraphQL API, watched for changes (REQ-027): the fields of the
 # objects the tool reads settings from, the setting types they return, and the
 # input fields of the mutations that change settings.
 WATCHED_ROOT_TYPES = ("Repository", "Organization", "User")

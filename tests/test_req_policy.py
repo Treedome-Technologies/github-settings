@@ -1,4 +1,4 @@
-"""Requirement tests REQ-007..REQ-011, REQ-013 and REQ-028..REQ-030.
+"""Requirement tests REQ-007..REQ-011, REQ-013 and REQ-029..REQ-031.
 
 The policy file: strict checking, the example, and how its values, layers,
 skips and switches take effect.
@@ -103,7 +103,7 @@ def refused(
     return "\n".join([str(e.value.code), out.out, out.err, logs]), used, prompts
 
 
-# REQ-028 ---------------------------------------------------------------------
+# REQ-029 ---------------------------------------------------------------------
 
 
 def many_offences() -> tuple[dict[str, Any], list[tuple[str, ...]]]:
@@ -143,7 +143,7 @@ def many_offences() -> tuple[dict[str, Any], list[tuple[str, ...]]]:
 def test_every_offending_key_named_before_any_request(
     gs: Harness, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
-    """REQ-028: missing, unknown and mistyped keys are all named; nothing is sent."""
+    """REQ-029: missing, unknown and mistyped keys are all named; nothing is sent."""
     data, named = many_offences()
     use(gs, data)
     text, used, prompts = refused(gs, argv, capsys)
@@ -209,7 +209,7 @@ def test_every_offending_key_named_before_any_request(
 def test_each_kind_of_offence_refused(
     gs: Harness, capsys: pytest.CaptureFixture[str], change: Any, key: tuple[str, ...]
 ) -> None:
-    """REQ-028: each offence alone refuses the run and names its key."""
+    """REQ-029: each offence alone refuses the run and names its key."""
     data = policy_data()
     change(data)
     use(gs, data)
@@ -230,7 +230,7 @@ def test_missing_or_invalid_policy_refused(
     content: str | bytes | None,
     argv: list[str],
 ) -> None:
-    """REQ-028: a missing, empty or non-TOML ./policy.toml refuses every run."""
+    """REQ-029: a missing, empty or non-TOML ./policy.toml refuses every run."""
     path = gs.tmp / "policy.toml"
     if content is None:
         path.unlink()
@@ -247,7 +247,7 @@ def test_missing_or_invalid_policy_refused(
 def test_missing_policy_option_file_refused(
     gs: Harness, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """REQ-028: --policy PATH that doesn't exist refuses, even with ./policy.toml."""
+    """REQ-029: --policy PATH that doesn't exist refuses, even with ./policy.toml."""
     text, used, prompts = refused(
         gs, ["--policy", str(gs.tmp / "nowhere.toml")], capsys
     )
@@ -256,7 +256,7 @@ def test_missing_policy_option_file_refused(
 
 
 def test_policy_option_wins_over_the_current_directory(gs: Harness) -> None:
-    """REQ-028: the file given with --policy is the one checked, not ./policy.toml."""
+    """REQ-029: the file given with --policy is the one checked, not ./policy.toml."""
     use(gs, "not toml [")
     good = gs.tmp / "elsewhere.toml"
     good.write_text(TEST_POLICY, encoding="utf-8")
@@ -270,17 +270,17 @@ def test_policy_option_wins_over_the_current_directory(gs: Harness) -> None:
         gs.run(["--policy", str(good)], FakeGitHub())
 
 
-# REQ-029 ---------------------------------------------------------------------
+# REQ-030 ---------------------------------------------------------------------
 
 
 def test_example_round_trips_through_the_test_writer() -> None:
-    """REQ-028: the TOML writer the policy-checking tests use loses nothing."""
+    """REQ-029: the TOML writer the policy-checking tests use loses nothing."""
     assert tomllib.loads(toml(EXAMPLE)) == EXAMPLE
 
 
 @pytest.mark.parametrize("argv", MODES)
 def test_example_passes_as_it_is(gs: Harness, argv: list[str]) -> None:
-    """REQ-029: policy.example.toml, unchanged, starts every kind of run."""
+    """REQ-030: policy.example.toml, unchanged, starts every kind of run."""
     if "--ci" in argv:
         make = gs.ci()
         r = gs.run([*argv, "--policy", str(EXAMPLE_PATH)], make_api=make)
@@ -294,7 +294,7 @@ def test_example_passes_as_it_is(gs: Harness, argv: list[str]) -> None:
 def test_example_holds_every_key_the_tool_uses(
     gs: Harness, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """REQ-029: leaving out any key of the example refuses the run, naming it.
+    """REQ-030: leaving out any key of the example refuses the run, naming it.
 
     The optional layer tables (repo_for, repos) hold no keys of their own.
     """
@@ -314,7 +314,7 @@ def test_example_holds_every_key_the_tool_uses(
     assert not problems
 
 
-# REQ-030 ---------------------------------------------------------------------
+# REQ-031 ---------------------------------------------------------------------
 
 
 def allowlists(data: Any, path: str = "") -> Iterator[tuple[str, Any]]:
@@ -328,7 +328,7 @@ def allowlists(data: Any, path: str = "") -> Iterator[tuple[str, Any]]:
 
 
 def test_example_publishes_nothing_of_the_owner() -> None:
-    """REQ-030: empty allowlists and overrides, nothing skipped, no CI apply,
+    """REQ-031: empty allowlists and overrides, nothing skipped, no CI apply,
     preferences checked."""
     found = dict(allowlists(EXAMPLE))
     # GitHub's own ruleset parameter, the merge methods a PR may use; not a
@@ -347,7 +347,7 @@ def test_example_publishes_nothing_of_the_owner() -> None:
 
 
 def test_example_checks_forks_and_archived_repos(gs: Harness) -> None:
-    """REQ-030: run with the example, forks and archived repos are checked."""
+    """REQ-031: run with the example, forks and archived repos are checked."""
     r = gs.run(["--policy", str(EXAMPLE_PATH)], FakeGitHub())
     for name in ("octo-user/forked", "octo-user/old", "acme/orgfork", "acme/orgold"):
         assert r.one(name, "Actions token permissions")
@@ -545,7 +545,7 @@ SWEEP_GATES: set[tuple[str, ...]] = {
     ("org", "code_security_configuration", "name"),
 }
 SWEEP_UNOBSERVED: dict[tuple[str, ...], str] = {
-    ("allow_ci_apply",): "read only by --ci --apply; see test_req_ci's REQ-022 tests",
+    ("allow_ci_apply",): "read only by --ci --apply; see test_req_ci's REQ-023 tests",
     ("org", "oidc_default_subject"): "GitHub's empty answer (default claim) shows "
     "no value",
 }

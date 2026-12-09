@@ -1,7 +1,7 @@
 """Requirement tests for GraphQL and the managed settings it serves.
 
 Architecture: GraphQL only where REST can't; REQ-012 (no mutation
-without --apply), REQ-034 (visibility guard on GraphQL variables), and
+without --apply), REQ-035 (visibility guard on GraphQL variables), and
 REQ-008/010/021/027 for the Sponsor button, Discussions, issue creation, org
 budgets, the push protection link and public org membership.
 """
@@ -114,7 +114,7 @@ def test_graphql_changes_only_what_rest_cannot_change(gs: Harness) -> None:
     through GraphQL is in REST's repo PATCH.
 
     REST_NAMES is the test's own guess at each setting's REST name; a body field
-    GitHub adds under another name fails --check-api's body diff (REQ-026).
+    GitHub adds under another name fails --check-api's body diff (REQ-027).
     """
     fake = FakeGitHub()
     gs.run(["--apply"], fake)
@@ -275,7 +275,7 @@ def test_odd_gets_refused(gs: Harness, writes: bool, path: str, body: Any) -> No
 def test_graphql_visibility_variables_refused(
     gs: Harness, key: str, inside: bool
 ) -> None:
-    """REQ-034 (README → Guarantees: for GraphQL, in its variables or their
+    """REQ-035 (README → Guarantees: for GraphQL, in its variables or their
     input): variables with such a key are never sent."""
     shim = gs.wire(lambda token: FakeGitHub())
     extra = {key: False}
@@ -426,7 +426,7 @@ def test_budget_write_error_fails_only_its_line(gs: Harness, method: str) -> Non
 
 
 def test_ci_membership_needs_personal_token(gs: Harness) -> None:
-    """REQ-021: --ci without the account's token prints a skip line for membership."""
+    """REQ-022: --ci without the account's token prints a skip line for membership."""
     make = gs.ci("acme tok-b")
     gs.mp.setenv("GITHUB_REPOSITORY", f"{ORG}/settings-ci")
     r = gs.run(["--ci"], make_api=make)
