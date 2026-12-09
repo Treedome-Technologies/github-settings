@@ -268,6 +268,11 @@ CURRENT: dict[str, Any] = {"node": None, "section": ""}
 # Codespaces secrets; checks that need them are left to the terminal run.
 RUN = {"app": False}
 
+# The X-OAuth-Scopes header of the first answer make_api got since this was
+# last cleared, None when it had none: GitHub names a classic token's scopes
+# there, and the terminal run checks them (REQ-032).
+ANSWER_SCOPES: dict[str, str | None] = {}
+
 # Package types GitHub lists packages by.
 PACKAGE_TYPES = ("npm", "maven", "rubygems", "docker", "nuget", "container")
 
@@ -712,7 +717,8 @@ def make_api(token: str, writes: bool = False) -> Api:
     is True, any other request but a GET, so a check can't change anything;
     any request body that would touch visibility; and any rename, transfer or
     delete of a repo or org (change_refused). Every GET answer's fields are
-    checked against the API snapshot.
+    checked against the API snapshot, and the first answer's scopes header
+    is kept in ANSWER_SCOPES.
 
     Args:
         token (str): GitHub token with admin rights on the target repo.
@@ -752,6 +758,7 @@ def make_api(token: str, writes: bool = False) -> Api:
             # The request's URL is fixed to the GitHub API above.
             with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310
                 raw = resp.read()
+                ANSWER_SCOPES.setdefault("scopes", resp.getheader("X-OAuth-Scopes"))
         except urllib.error.HTTPError as err:
             raw = err.read().decode(errors="replace")
             try:

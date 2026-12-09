@@ -23,7 +23,13 @@ from github_settings.github import ApiError
 
 
 class Response(io.BytesIO):
-    """A urlopen response: a byte stream usable as a context manager."""
+    """A urlopen response: a byte stream usable as a context manager, carrying
+    a classic token's scopes header naming every scope the tool needs."""
+
+    def getheader(self, name: str, default: str | None = None) -> str | None:
+        """X-OAuth-Scopes, or default."""
+        scopes = ", ".join(cli.NEEDED_SCOPES)
+        return scopes if name == "X-OAuth-Scopes" else default
 
 
 def http_error(status: int, body: bytes) -> urllib.error.HTTPError:
@@ -145,11 +151,18 @@ def test_token_is_asked_for_at_a_terminal() -> None:
         cli.get_token()
 
 
+def classic(*args: Any) -> Any:
+    """An API answering GET /user, recording a classic token's scopes as
+    make_api does."""
+    github.ANSWER_SCOPES.setdefault("scopes", ", ".join(cli.NEEDED_SCOPES))
+    return {"login": "me"}
+
+
 def test_clean_run_returns_zero_and_entry_exits_with_it() -> None:
     """REQ-002: status 0 when nothing needs attention; the command exits with it."""
     with (
         mock.patch.object(cli, "get_token", return_value="t"),
-        mock.patch.object(cli, "make_api", return_value=lambda *a: {"login": "me"}),
+        mock.patch.object(cli, "make_api", return_value=classic),
         mock.patch.object(cli, "personal_account", return_value=0),
         mock.patch.object(cli, "admin_orgs", return_value=[]),
         mock.patch.object(cli, "cover_repos", return_value=0),
@@ -227,6 +240,7 @@ def test_unreadable_ci_owner_fails_and_the_rest_runs(
 
     with (
         mock.patch.object(cli, "make_api", side_effect=[broken, fine]),
+        mock.patch.object(cli, "confirm_installations"),
         mock.patch.object(cli, "confirm_not_public"),
         mock.patch.dict(github.RUN, {"app": False}),
     ):

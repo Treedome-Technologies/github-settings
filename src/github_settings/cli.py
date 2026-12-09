@@ -34,6 +34,7 @@ from typing import Any, NoReturn
 from github_settings import apicheck, policy
 from github_settings.account import app_account, personal_account
 from github_settings.github import (
+    ANSWER_SCOPES,
     RUN,
     Api,
     ApiError,
@@ -87,6 +88,20 @@ TOKENS_ENV = "GITHUB_SETTINGS_TOKENS"
 RUNNER_REPO_ENV = "GITHUB_REPOSITORY"
 # The repos an installation token can see, wrapped in {"repositories": [...]}.
 INSTALLATION_REPOS = "/installation/repositories?per_page=100"
+# The classic token scopes a terminal run needs (README → token table), each
+# with the parent scopes that also meet it.
+NEEDED_SCOPES = {
+    "repo": (),
+    "admin:org": (),
+    "admin:org_hook": (),
+    "user": (),
+    "read:public_key": ("write:public_key", "admin:public_key"),
+    "read:ssh_signing_key": ("write:ssh_signing_key", "admin:ssh_signing_key"),
+    "read:gpg_key": ("write:gpg_key", "admin:gpg_key"),
+    "read:packages": ("write:packages",),
+    "gist": (),
+    "codespace": (),
+}
 
 ######################################################################################
 #                                Functions / Classes                                 #
@@ -118,6 +133,30 @@ def get_token() -> str:
     if not token:
         raise SystemExit("no token given")
     return token
+
+
+def check_scopes() -> None:
+    """
+    check_scopes
+
+    Refuses a terminal run's token unless the first answer to it named every
+    scope in NEEDED_SCOPES, or a parent of it (REQ-032). An answer without the
+    scopes header means the token isn't a classic one; with nothing recorded
+    the scopes can't be confirmed, so the run is refused the same way.
+
+    Raises:
+        SystemExit: Naming each missing scope, or when no scopes were named.
+    """
+    header = ANSWER_SCOPES.get("scopes")
+    if header is None:
+        raise SystemExit(
+            "GitHub named no scopes for the token: it needs a classic token "
+            f"with {', '.join(NEEDED_SCOPES)}"
+        )
+    have = {s.strip() for s in header.split(",")}
+    missing = [s for s, up in NEEDED_SCOPES.items() if have.isdisjoint((s, *up))]
+    if missing:
+        raise SystemExit(f"the token lacks scopes the tool needs: {', '.join(missing)}")
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -283,6 +322,7 @@ def check_with_app(
         )
         for owner, token in pairs
     ]
+    confirm_installations(apis)
     confirm_not_public(apis)
     kinds: dict[str, str] = {}
     status = 0
@@ -307,6 +347,30 @@ def check_with_app(
             status |= (run_org if apply else report_org)(api, owner, me)
         status |= cover_repos(api, INSTALLATION_REPOS, me, bool(apply), "repositories")
     return status
+
+
+def confirm_installations(apis: list[tuple[str, Api]]) -> None:
+    """
+    confirm_installations
+
+    Confirms, before any other request, that each token is a GitHub App
+    installation token: GitHub answers its installation's repo list only for
+    one (REQ-023).
+
+    Args:
+        apis (list[tuple[str, callable]]): (owner, API function) per token.
+
+    Raises:
+        SystemExit: Naming the first owner whose token GitHub refuses there.
+    """
+    for owner, api in apis:
+        try:
+            api("GET", "/installation/repositories?per_page=1")
+        except ApiError as err:
+            raise SystemExit(
+                f"--ci: the token for {owner} isn't a GitHub App installation "
+                f"token ({err}); refusing to run"
+            ) from None
 
 
 def confirm_not_public(apis: list[tuple[str, Api]]) -> None:
@@ -625,12 +689,14 @@ def main(argv: list[str] | None = None) -> int:
             write_summary(path)
         return status
     api = naming_paths(make_api(get_token(), writes=bool(args.apply)))
+    ANSWER_SCOPES.clear()
     try:
         user = api("GET", "/user")
     except ApiError as err:
         # Without the token's user there's nothing to cover.
         status = unreadable("the token's account", err)
         return finish(status, "apply" if args.apply else "check")
+    check_scopes()
     me = user["login"]
     if isinstance(args.apply, str):
         status = apply_one(api, args.apply, me)

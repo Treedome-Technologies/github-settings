@@ -40,6 +40,9 @@ DOWNLOAD_TIMEOUT = 120
 # The committed snapshots, rewritten by --update-api-snapshot.
 SNAPSHOT_PATH = Path(__file__).parent / "api_snapshot.json"
 GRAPHQL_SNAPSHOT_PATH = Path(__file__).parent / "graphql_snapshot.json"
+# The REST snapshot's key for whether each read is available to GitHub Apps,
+# named as GitHub's description names it.
+APPS = "enabledForGitHubApps"
 
 # Methods whose endpoints change things, watched for new ones.
 WRITE_METHODS = ("put", "patch", "delete")
@@ -439,6 +442,24 @@ def answer_fields(spec: dict[str, Any], template: str) -> list[str]:
     return sorted(names)
 
 
+def app_readable(spec: dict[str, Any], template: str) -> bool:
+    """
+    app_readable
+
+    Says whether GitHub's description marks one GET endpoint available to
+    GitHub Apps (x-github.enabledForGitHubApps).
+
+    Args:
+        spec (dict): The OpenAPI description.
+        template (str): A path template answer_fields has checked.
+
+    Returns:
+        bool: True only when the description says so.
+    """
+    meta = spec["paths"][template]["get"].get("x-github") or {}
+    return meta.get("enabledForGitHubApps") is True
+
+
 def watched_operations(spec: dict[str, Any]) -> dict[str, Any]:
     """
     watched_operations
@@ -521,7 +542,8 @@ def build_snapshot(spec: dict[str, Any]) -> dict[str, Any]:
 
     Returns:
         dict: {"fields": {template: [field, ...]}, "endpoints": ["METHOD /path",
-        ...], "bodies": {"METHOD /path": [field, ...]}}, each sorted.
+        ...], "bodies": {"METHOD /path": [field, ...]},
+        "enabledForGitHubApps": {template: bool}}, each sorted.
 
     Raises:
         ValueError: If a template in API_READS isn't in the description.
@@ -530,6 +552,7 @@ def build_snapshot(spec: dict[str, Any]) -> dict[str, Any]:
         "fields": {t: answer_fields(spec, t) for t in sorted(API_READS)},
         "endpoints": watched_endpoints(spec),
         "bodies": request_bodies(spec),
+        APPS: {t: app_readable(spec, t) for t in sorted(API_READS)},
     }
 
 
@@ -777,7 +800,8 @@ def compare(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     compare
 
     Lists every difference between two REST snapshots: endpoints, answer
-    fields and request-body fields added or gone.
+    fields and request-body fields added or gone, and reads whose
+    availability to GitHub Apps changed.
 
     Args:
         old (dict): The committed snapshot.
@@ -785,13 +809,19 @@ def compare(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
 
     Returns:
         list[str]: One line per difference, sorted: endpoints, then answer
-        fields, then body fields.
+        fields, then body fields, then availability to GitHub Apps.
     """
     old_eps, new_eps = set(old.get("endpoints", [])), set(new.get("endpoints", []))
     lines = [f"new endpoint from GitHub: {e}" for e in sorted(new_eps - old_eps)]
     lines += [f"endpoint gone from GitHub: {e}" for e in sorted(old_eps - new_eps)]
     lines += changed(old.get("fields", {}), new.get("fields", {}), "field", "in")
     lines += changed(old.get("bodies", {}), new.get("bodies", {}), "body field", "in")
+    was, now = old.get(APPS, {}), new.get(APPS, {})
+    lines += [
+        f"GitHub Apps' access to {t} changed from GitHub: {was.get(t)} -> {now.get(t)}"
+        for t in sorted(set(was) | set(now))
+        if was.get(t) != now.get(t)
+    ]
     return lines
 
 
