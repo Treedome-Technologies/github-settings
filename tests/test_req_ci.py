@@ -90,6 +90,46 @@ def test_ci_refuses_bad_token_lines(gs: Harness, tokens: str | None) -> None:
     assert gs.fakes == {}
 
 
+@pytest.mark.parametrize("argv", [["--ci"], ["--ci", "--apply"]])
+@pytest.mark.parametrize("personal", [ME, ORG])
+def test_ci_refuses_a_personal_token(
+    gs: Harness, capsys: pytest.CaptureFixture[str], argv: list[str], personal: str
+) -> None:
+    """REQ-023: --ci refuses to start, before any other request, when a token
+    isn't an installation token (GitHub answers its installation's repo list
+    with 403), naming that owner's line and never the token."""
+    allow_ci_apply(gs)
+
+    def world(owner: str) -> FakeGitHub:
+        return FakeGitHub() if owner == personal else FakeGitHub(installation=owner)
+
+    make = gs.ci(world=world)
+    code: int | str | None
+    try:
+        code = gs.run(argv, make_api=make).rc
+    except SystemExit as e:
+        code = e.code
+    assert code not in (0, None)
+    for fake in gs.fakes.values():
+        other = [c for c in fake.calls if not c[1].startswith("/installation/repos")]
+        assert other == [], other
+    out = capsys.readouterr()
+    text = " ".join([str(code), gs.caplog.text, out.out, out.err])
+    assert re.search(rf"(?<![\w/-]){personal}(?![\w/-])", text), text
+    assert "tok-a" not in text and "tok-b" not in text
+
+
+@pytest.mark.parametrize("argv", [["--ci"], ["--ci", "--apply"]])
+def test_ci_starts_with_installation_tokens(gs: Harness, argv: list[str]) -> None:
+    """REQ-023: installation tokens, which GitHub answers the repo list for, start
+    the run, and that read comes first for each."""
+    allow_ci_apply(gs)
+    r = gs.run(argv, make_api=gs.ci())
+    assert ORG in r.lines and ME in r.lines
+    for fake in gs.fakes.values():
+        assert fake.calls[0][1].startswith("/installation/repositories"), fake.calls[0]
+
+
 def test_ci_skip_lines_name_unreadable_checks(gs: Harness) -> None:
     """REQ-021: --ci skips account settings, packages and repo Codespaces secrets."""
     r = gs.run(["--ci"], make_api=gs.ci())

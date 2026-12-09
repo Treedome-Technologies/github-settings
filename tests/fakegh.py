@@ -9,6 +9,7 @@ Shim lets the real make_api run against it.
 """
 
 import copy
+import http.client
 import io
 import json
 import re
@@ -28,6 +29,19 @@ ORG = "acme"
 # answers for a repo of that name under any owner.
 CI_NAME = "settings-ci"
 CI_REPO = f"{ME}/{CI_NAME}"
+# The classic token scopes the terminal run needs (README → token table).
+SCOPES = (
+    "repo",
+    "admin:org",
+    "admin:org_hook",
+    "user",
+    "read:public_key",
+    "read:ssh_signing_key",
+    "read:gpg_key",
+    "read:packages",
+    "gist",
+    "codespace",
+)
 
 Call = tuple[str, str, Any]
 Route = Any  # a response, or a callable(method, path, body) -> response
@@ -664,6 +678,9 @@ class FakeGitHub:
         self.routes = routes or {}
         self.fail = fail or []  # (method or None for any, path regex) -> HTTP 500
         self.installation = installation
+        # The X-OAuth-Scopes header a classic token's answers carry; None for an
+        # installation token, whose answers carry none.
+        self.scopes: str | None = None if installation else ", ".join(SCOPES)
         self.rulesets: dict[str, dict[int, Any]] | None = (
             {} if stateful_rulesets else None
         )
@@ -846,7 +863,9 @@ class FakeGitHub:
             return []
         base = path.split("?")[0]
         if path.startswith("/installation/repositories"):
-            rs = self.repos.get(self.installation or "", [])
+            if self.installation is None:  # a personal token, as GitHub answers it
+                raise ApiError(403, "Resource not accessible by personal access token")
+            rs = self.repos.get(self.installation, [])
             return {"total_count": len(rs), "repositories": list(rs)}
         if path == "/user":
             return {"login": ME, "two_factor_authentication": True, "type": "User"}
@@ -1122,18 +1141,20 @@ def error_message(e: ApiError) -> str:
 class Resp:
     """A minimal urlopen response."""
 
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes, headers: dict[str, str] | None = None) -> None:
         self.data = data
         self.status = self.code = 200
-        self.headers: dict[str, str] = {}
+        self.headers = http.client.HTTPMessage()
+        for name, value in (headers or {}).items():
+            self.headers[name] = value
 
     def read(self, *args: Any) -> bytes:
         """The body."""
         return self.data
 
     def getheader(self, name: str, default: str | None = None) -> str | None:
-        """No headers."""
-        return default
+        """An answer header, by any case of its name."""
+        return self.headers.get(name, default)
 
     def __enter__(self) -> Resp:
         return self
@@ -1171,9 +1192,11 @@ class Shim:
             raise urllib.error.HTTPError(url, e.status, "err", None, body) from e  # type: ignore[arg-type]
         if isinstance(out, BaseException):
             raise out
+        # GitHub names a classic token's scopes on every answer to it.
+        sent = {} if fake.scopes is None else {"X-OAuth-Scopes": fake.scopes}
         if isinstance(out, Raw):
-            return Resp(bytes(out))
-        return Resp(b"" if out is None else json.dumps(out).encode())
+            return Resp(bytes(out), sent)
+        return Resp(b"" if out is None else json.dumps(out).encode(), sent)
 
 
 KINDS = "personal account|organization|public|private|fork|API snapshot"
