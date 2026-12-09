@@ -15,6 +15,12 @@ import github_settings.github as gh
 ROOT = Path(__file__).parent.parent
 
 
+def world(argv: list[str]) -> FakeGitHub:
+    """The fake a run's token reaches: an installation for --ci, else a classic
+    token's, whose answers carry its scopes."""
+    return FakeGitHub(installation=ME) if "--ci" in argv else FakeGitHub()
+
+
 @pytest.mark.parametrize(
     "argv", [[], ["--apply"], ["--apply", "octo-user/pub"], ["--ci"]]
 )
@@ -38,7 +44,7 @@ def test_report_written_only_to_report_html(gs: Harness, argv: list[str]) -> Non
         gh.write_report(path, title)
 
     gs.mp.setattr(cli, "write_report", write_report)
-    fake = FakeGitHub(installation=ME)
+    fake = world(argv)
     if "--ci" in argv:
         gs.ci("octo-user tok-a")
     shim = gs.wire(lambda token: fake)
@@ -70,7 +76,7 @@ def test_report_never_sent(gs: Harness) -> None:
 @pytest.mark.parametrize("argv", [["--apply"], ["--ci"]])
 def test_report_never_sent_by_any_run(gs: Harness, argv: list[str]) -> None:
     """REQ-036: no request of an --apply or --ci run carries the report."""
-    fake = FakeGitHub(installation=ME)
+    fake = world(argv)
     if "--ci" in argv:
         gs.ci("octo-user tok-a")
     shim = gs.wire(lambda token: fake)

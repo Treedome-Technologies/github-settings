@@ -316,7 +316,8 @@ def test_ci_refuses_unless_its_repo_is_confirmed_private(
     with pytest.raises(SystemExit, match=message):
         gs.run(["--ci"], make_api=make)
     calls = [c[1] for fake in gs.fakes.values() for c in fake.calls]
-    assert all(c == f"/repos/{runner}" for c in calls)
+    first = "/installation/repositories?per_page=1"
+    assert all(c in (first, f"/repos/{runner}") for c in calls)
 
 
 def test_bypass_actors_and_baseline_values_come_from_the_policy(gs: Harness) -> None:

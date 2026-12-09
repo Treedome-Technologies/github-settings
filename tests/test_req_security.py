@@ -11,10 +11,11 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import REAL_GET_TOKEN, TOKEN, FakeResponse, Harness, Sent
-from fakegh import ME, ORG, FakeGitHub
+from fakegh import ME, ORG, SCOPES, FakeGitHub
 
 import github_settings.cli as cli
 import github_settings.github as gh
@@ -561,3 +562,132 @@ def test_report_template_sets_text_not_html() -> None:
     for sink in sinks:
         assert sink not in script, sink
     assert not re.search(r"setTimeout\(\s*[\"'`]|setInterval\(\s*[\"'`]", script)
+
+
+# REQ-032: the terminal token's scopes ------------------------------------------
+
+
+def scoped_run(
+    gs: Harness, capsys: pytest.CaptureFixture[str], scopes: list[str] | None
+) -> tuple[int | str | None, str, list[str]]:
+    """A terminal run through the real make_api whose answers carry scopes in
+    X-OAuth-Scopes (no header for None): exit code, output, request paths."""
+    gs.mp.setattr(cli, "get_token", REAL_GET_TOKEN)
+    gs.typed()
+    fake = FakeGitHub()
+    fake.scopes = None if scopes is None else ", ".join(scopes)
+    shim = gs.wire(lambda token: fake)
+    code: int | str | None
+    try:
+        r = gs.run([], make_api=gh.make_api)
+        code, text = r.rc, r.text
+    except SystemExit as e:
+        code, text = e.code, str(e.code)
+    out = capsys.readouterr()
+    return code, f"{text}\n{out.out}\n{out.err}", [u for u, _, _, _ in shim.requests]
+
+
+def test_token_with_every_scope_starts(
+    gs: Harness, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """REQ-032: a classic token with every scope the tool needs starts the run."""
+    _, text, sent = scoped_run(gs, capsys, list(SCOPES))
+    assert len(sent) > 1
+    assert ORG in text and ME in text
+
+
+@pytest.mark.parametrize(
+    ("scopes", "missing"),
+    [
+        *[([s for s in SCOPES if s != gone], [gone]) for gone in SCOPES],
+        ([s for s in SCOPES if s not in ("gist", "codespace")], ["gist", "codespace"]),
+        ([s if s != "admin:org" else "read:org" for s in SCOPES], ["admin:org"]),
+        ([s if s != "user" else "read:user" for s in SCOPES], ["user"]),
+        ([s if s != "repo" else "public_repo" for s in SCOPES], ["repo"]),
+    ],
+    ids=[
+        *[f"no-{s}" for s in SCOPES],
+        "two-missing",
+        "child-for-admin-org",
+        "child-for-user",
+        "child-for-repo",
+    ],
+)
+def test_token_missing_a_scope_refused(
+    gs: Harness,
+    capsys: pytest.CaptureFixture[str],
+    scopes: list[str],
+    missing: list[str],
+) -> None:
+    """REQ-032: a token lacking a scope the tool needs (a child scope doesn't meet
+    its parent) is refused after the first request, naming each missing scope."""
+    code, text, sent = scoped_run(gs, capsys, scopes)
+    assert code not in (0, None)
+    assert len(sent) == 1, sent
+    for scope in missing:
+        assert re.search(rf"(?<![\w:]){re.escape(scope)}(?![\w:])", text), scope
+
+
+@pytest.mark.parametrize(
+    ("child", "parent"),
+    [
+        ("read:public_key", "write:public_key"),
+        ("read:public_key", "admin:public_key"),
+        ("read:ssh_signing_key", "write:ssh_signing_key"),
+        ("read:ssh_signing_key", "admin:ssh_signing_key"),
+        ("read:gpg_key", "write:gpg_key"),
+        ("read:gpg_key", "admin:gpg_key"),
+        ("read:packages", "write:packages"),
+    ],
+)
+def test_parent_scope_meets_its_child(
+    gs: Harness, capsys: pytest.CaptureFixture[str], child: str, parent: str
+) -> None:
+    """REQ-032: a parent scope meets the child scope the tool needs."""
+    scopes = [parent if s == child else s for s in SCOPES]
+    _, text, sent = scoped_run(gs, capsys, scopes)
+    assert len(sent) > 1
+    assert ORG in text
+
+
+def test_token_without_scopes_header_refused(
+    gs: Harness, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """REQ-032: answers without X-OAuth-Scopes (not a classic token) refuse the
+    run after the first request."""
+    code, _, sent = scoped_run(gs, capsys, None)
+    assert code not in (0, None)
+    assert len(sent) == 1, sent
+
+
+@pytest.mark.parametrize("record", [False, True], ids=["never-set", "none"])
+def test_fake_api_without_scopes_refused(gs: Harness, record: bool) -> None:
+    """REQ-032: a terminal run whose api, though not the real one, records no
+    scopes for its first answer (github.ANSWER_SCOPES), or records None as for
+    an answer without the header, is refused after that first request."""
+    fake = FakeGitHub()
+    fake.scopes = None  # records nothing itself
+
+    def api(method: str, path: str, body: Any = None) -> Any:
+        found = fake(method, path, body)
+        if record:
+            gh.ANSWER_SCOPES.setdefault("scopes", None)
+        return found
+
+    code: int | str | None
+    try:
+        code = gs.run([], make_api=lambda token: api).rc
+    except SystemExit as e:
+        code = e.code
+    assert code not in (0, None)
+    assert len(fake.calls) == 1, fake.calls
+
+
+def test_fake_api_with_every_scope_starts(gs: Harness) -> None:
+    """REQ-032: a terminal run whose fake api records every needed scope, as a
+    classic token's first answer would, starts."""
+    fake = FakeGitHub()
+    r = gs.run([], fake)
+    assert gh.ANSWER_SCOPES.get("scopes") == ", ".join(SCOPES)
+    assert len(fake.calls) > 1
+    assert ORG in r.lines

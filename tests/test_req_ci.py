@@ -90,6 +90,46 @@ def test_ci_refuses_bad_token_lines(gs: Harness, tokens: str | None) -> None:
     assert gs.fakes == {}
 
 
+@pytest.mark.parametrize("argv", [["--ci"], ["--ci", "--apply"]])
+@pytest.mark.parametrize("personal", [ME, ORG])
+def test_ci_refuses_a_personal_token(
+    gs: Harness, capsys: pytest.CaptureFixture[str], argv: list[str], personal: str
+) -> None:
+    """REQ-023: --ci refuses to start, before any other request, when a token
+    isn't an installation token (GitHub answers its installation's repo list
+    with 403), naming that owner's line and never the token."""
+    allow_ci_apply(gs)
+
+    def world(owner: str) -> FakeGitHub:
+        return FakeGitHub() if owner == personal else FakeGitHub(installation=owner)
+
+    make = gs.ci(world=world)
+    code: int | str | None
+    try:
+        code = gs.run(argv, make_api=make).rc
+    except SystemExit as e:
+        code = e.code
+    assert code not in (0, None)
+    for fake in gs.fakes.values():
+        other = [c for c in fake.calls if not c[1].startswith("/installation/repos")]
+        assert other == [], other
+    out = capsys.readouterr()
+    text = " ".join([str(code), gs.caplog.text, out.out, out.err])
+    assert re.search(rf"(?<![\w/-]){personal}(?![\w/-])", text), text
+    assert "tok-a" not in text and "tok-b" not in text
+
+
+@pytest.mark.parametrize("argv", [["--ci"], ["--ci", "--apply"]])
+def test_ci_starts_with_installation_tokens(gs: Harness, argv: list[str]) -> None:
+    """REQ-023: installation tokens, which GitHub answers the repo list for, start
+    the run, and that read comes first for each."""
+    allow_ci_apply(gs)
+    r = gs.run(argv, make_api=gs.ci())
+    assert ORG in r.lines and ME in r.lines
+    for fake in gs.fakes.values():
+        assert fake.calls[0][1].startswith("/installation/repositories"), fake.calls[0]
+
+
 def test_ci_skip_lines_name_unreadable_checks(gs: Harness) -> None:
     """REQ-021: --ci skips account settings, packages and repo Codespaces secrets."""
     r = gs.run(["--ci"], make_api=gs.ci())
@@ -178,6 +218,59 @@ def test_ci_skips_what_needs_write_access_to_read(
     asked = [c[1] for f in gs.fakes.values() for c in f.calls if re.search(rx, c[1])]
     assert asked == []
     assert r.one(entity, label)[1] == "-"
+
+
+ORG_CODESPACES = r"^/orgs/acme/codespaces/secrets"
+ORG_SECRETS = "secrets (Actions, Dependabot, Codespaces, Agents): only allowed_secrets"
+REACH_LINE = "secrets and variables reaching selected repos"
+EVIL = {"total_count": 1, "secrets": [{"name": "EVIL", "visibility": "all"}]}
+
+
+def test_ci_leaves_out_org_codespaces_secrets(gs: Harness) -> None:
+    """REQ-021: GitHub Apps can't read an org's Codespaces secrets, so --ci leaves
+    that list out of both org secrets lines and never asks for it."""
+    r = gs.run(["--ci"], make_api=gs.ci())
+    asked = [
+        c[1]
+        for f in gs.fakes.values()
+        for c in f.calls
+        if re.search(ORG_CODESPACES, c[1])
+    ]
+    assert asked == []
+    assert r.one(ORG, ORG_SECRETS)[1] == "✔"
+    assert r.one(ORG, REACH_LINE)[1] == "✔"
+
+
+@pytest.mark.parametrize("kind", ["actions", "dependabot", "agents"])
+def test_ci_still_checks_the_org_secrets_apps_can_read(gs: Harness, kind: str) -> None:
+    """REQ-021: with the Codespaces list left out, --ci still checks the org's
+    other secrets: an unlisted one fails."""
+
+    def world(owner: str) -> FakeGitHub:
+        fake = FakeGitHub(
+            installation=owner, routes={rf"^/orgs/acme/{kind}/secrets(\?|$)": EVIL}
+        )
+        fake.agent_repos = "all"  # Agents lists exist only while the agent is on
+        return fake
+
+    r = gs.run(["--ci"], make_api=gs.ci(world=world))
+    assert r.one(ORG, ORG_SECRETS)[1] == "✘"
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [(EVIL, "unlisted"), (ApiError(404, "Not Found"), "404")],
+)
+def test_terminal_run_reads_org_codespaces_secrets(
+    gs: Harness, answer: Any, why: str
+) -> None:
+    """REQ-020: the terminal run reads the org's Codespaces secrets: an unlisted
+    one fails the org secrets line, and so does a 404."""
+    ok = FakeGitHub()
+    assert gs.run([], ok).one(ORG, ORG_SECRETS)[1] == "✔"
+    assert [c for c in ok.calls if re.search(ORG_CODESPACES, c[1])]
+    r = gs.run([], FakeGitHub(routes={rf"{ORG_CODESPACES}(\?|$)": answer}))
+    assert r.one(ORG, ORG_SECRETS)[1] == "✘", why
 
 
 PROPERTY_APPS = "/orgs/acme/properties/installations"
@@ -400,8 +493,8 @@ def test_ci_refuses_unless_its_repo_is_confirmed_not_public(
 ) -> None:
     """REQ-037: --ci fails closed, before any check, unless its repo is private.
 
-    At most the one read of the repo is sent, through its owner's token;
-    allow_ci_apply doesn't change that.
+    At most the one read of the repo is sent, through its owner's token, after
+    each token's installation read (REQ-023); allow_ci_apply doesn't change that.
     """
     if apply:
         allow_ci_apply(gs)
@@ -416,7 +509,15 @@ def test_ci_refuses_unless_its_repo_is_confirmed_not_public(
     with pytest.raises(SystemExit) as e:
         cli.main(["--ci", "--apply"] if apply else ["--ci"])
     assert e.value.code not in (0, None)
-    calls = [(t, c[:2]) for t, fake in gs.fakes.items() for c in fake.calls]
+    for fake in gs.fakes.values():
+        first = [is_installation_read(p) for _, p, _ in fake.calls]
+        assert first == sorted(first, reverse=True), fake.calls  # installation first
+    calls = [
+        (t, c[:2])
+        for t, fake in gs.fakes.items()
+        for c in fake.calls
+        if not is_installation_read(c[1])
+    ]
     assert set(calls) <= {("tok-a", ("GET", f"/repos/{runner}"))}
     assert not gs.summary.exists() or "✔" not in gs.summary.read_text(encoding="utf-8")
 
@@ -429,7 +530,16 @@ def test_ci_refuses_when_its_repo_answer_isnt_json(gs: Harness) -> None:
     with pytest.raises(SystemExit) as e:
         gs.run(["--ci"], make_api=gh.make_api)
     assert e.value.code not in (0, None)
-    assert [r[0] for r in shim.requests] == [f"https://api.github.com/repos/{CI_REPO}"]
+    api = "https://api.github.com"
+    urls = [r[0] for r in shim.requests]
+    others = [u for u in urls if not is_installation_read(u.removeprefix(api))]
+    assert others == [f"{api}/repos/{CI_REPO}"]
+    assert urls[-1] == others[0]  # the installation reads come first
+
+
+def is_installation_read(path: str) -> bool:
+    """Whether a request path is a token's installation read (REQ-023)."""
+    return path.startswith("/installation/repositories")
 
 
 @pytest.mark.parametrize("owner", [ME, ORG])

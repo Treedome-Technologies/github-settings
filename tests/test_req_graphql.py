@@ -148,7 +148,8 @@ def test_no_mutation_without_apply(gs: Harness, ci: bool) -> None:
     def world(owner: str) -> FakeGitHub:
         return FakeGitHub(gql=bad, installation=owner)
 
-    make = gs.ci(world=world) if ci else (lambda token: world(ME))
+    # The terminal run's token is a classic one, whose answers carry its scopes.
+    make = gs.ci(world=world) if ci else (lambda token: FakeGitHub(gql=bad))
     shim = gs.wire(make)
     r = gs.run(["--ci"] if ci else [], make_api=gh.make_api)
     assert r.one("octo-user/pub", "Sponsor button")[1] == "✘"

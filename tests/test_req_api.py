@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from conftest import FakeResponse, Harness, Sent
-from fakegh import GOOD_USER, ME, FakeGitHub, Run
+from fakegh import GOOD_USER, ME, FakeGitHub, Run, populated
 
 import github_settings.apicheck as apicheck
 import github_settings.cli as cli
@@ -269,6 +269,103 @@ def test_check_api_lists_every_difference(gs: Harness) -> None:
         assert piece in failed, piece
     assert len([m for m, _ in api_lines(r) if m == "✘"]) == 4
     assert r.rc == 1
+
+
+def for_apps(found: dict[str, Any], off: str | None = None) -> dict[str, Any]:
+    """found with every read marked available to GitHub Apps, as GitHub marks
+    it (x-github.enabledForGitHubApps), but the read off."""
+    found = copy.deepcopy(found)
+    for template, ops in found["paths"].items():
+        if "get" in ops:
+            flag = {"enabledForGitHubApps": template != off}
+            ops["get"]["x-github"] = {**ops["get"].get("x-github", {}), **flag}
+    return found
+
+
+def test_check_api_fails_when_app_availability_flips(gs: Harness) -> None:
+    """REQ-026: a watched read that GitHub's description newly marks unavailable
+    to GitHub Apps fails the check, naming the read."""
+    path = describe(gs, for_apps(spec()))
+    path.write_text(apicheck.snapshot_text(apicheck.build_snapshot(for_apps(spec()))))
+    assert gs.run(["--check-api"]).rc == 0
+    describe(gs, for_apps(spec(), off="/user"))
+    r = gs.run(["--check-api"])
+    failed = [t for m, t in api_lines(r) if m == "✘"]
+    assert [t for t in failed if re.search(r"/user\b", t)], failed
+    assert r.rc == 1
+
+
+SNAPSHOT_FILE = ROOT / "src" / "github_settings" / "api_snapshot.json"
+APPS = "enabledForGitHubApps"
+
+
+def rich_world(owner: str) -> FakeGitHub:
+    """An installation whose data reaches the reads that depend on it: every
+    repo with webhooks, rulesets and an environment holding secrets and
+    variables; org secrets and variables shared with selected repos, of every
+    kind; org webhooks; the coding agent on; a Copilot Space."""
+    fake = populated(installation=owner)
+    fake.agent_repos = "all"
+    secret = {"name": "S", "created_at": "t", "updated_at": "t"}
+    variable = {**secret, "value": "v"}
+    hook = {
+        "id": 1,
+        "name": "web",
+        "active": True,
+        "events": ["push"],
+        "config": {"url": "https://hooks.example/x", "insecure_ssl": "0"},
+    }
+    fake.routes.update(
+        {
+            r"^/repos/[^/]+/[^/]+/hooks(\?|$)": [hook],
+            r"^/orgs/[^/]+/hooks(\?|$)": [hook],
+            r"^/repos/[^/]+/[^/]+/environments/[^/]+/secrets(\?|$)": {
+                "total_count": 1,
+                "secrets": [secret],
+            },
+            r"^/repos/[^/]+/[^/]+/environments/[^/]+/variables(\?|$)": {
+                "total_count": 1,
+                "variables": [variable],
+            },
+            r"^/orgs/[^/]+/(actions|dependabot|codespaces|agents)/secrets(\?|$)": {
+                "total_count": 1,
+                "secrets": [{**secret, "visibility": "selected"}],
+            },
+            r"^/orgs/[^/]+/(actions|agents)/variables(\?|$)": {
+                "total_count": 1,
+                "variables": [{**variable, "visibility": "selected"}],
+            },
+        }
+    )
+    return fake
+
+
+def test_ci_reads_only_what_apps_can_read(gs: Harness) -> None:
+    """REQ-021, REQ-026 (architecture.md → Snapshots): the daily check sends no
+    request to a watched read that the committed REST snapshot marks unavailable
+    to GitHub Apps. It relies on the snapshot's top-level "enabledForGitHubApps"
+    object: one boolean per read, keyed like "fields" (the read's path
+    template), taken from GitHub's x-github.enabledForGitHubApps."""
+    snapshot = json.loads(SNAPSHOT_FILE.read_text(encoding="utf-8"))
+    assert APPS in snapshot, f"no {APPS} in the REST snapshot"
+    apps = snapshot[APPS]
+    templates = list(snapshot["fields"])
+    assert set(apps) == set(templates)
+    assert all(isinstance(v, bool) for v in apps.values())
+    gs.run(["--ci"], make_api=gs.ci(world=rich_world))
+    sent = {
+        p
+        for f in gs.fakes.values()
+        for m, p, _ in f.calls
+        if m == "GET" and p != "/graphql"
+    }
+    refused = sorted(
+        f"{p} ({t})"
+        for p in sent
+        for t in [apicheck.match(p, templates)]
+        if t is not None and not apps[t]
+    )
+    assert refused == []
 
 
 def test_check_api_fails_when_download_fails(gs: Harness) -> None:

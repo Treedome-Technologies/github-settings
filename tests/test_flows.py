@@ -46,7 +46,8 @@ class FakeGitHub:
     """
     Answers like GitHub: exact paths from `answers`, errors from `errors`,
     and otherwise an empty page for paged lists and {} for everything else.
-    Records every call and its body.
+    Records every call and its body, and, like make_api on an answer to a
+    classic token, every scope the tool needs in github.ANSWER_SCOPES.
     """
 
     def __init__(self, answers: dict[str, Any], errors: dict[str, int]) -> None:
@@ -61,6 +62,7 @@ class FakeGitHub:
         for prefix, status in self.errors.items():
             if path.startswith(prefix):
                 raise ApiError(status, "boom")
+        github.ANSWER_SCOPES.setdefault("scopes", ", ".join(cli.NEEDED_SCOPES))
         if method != "GET":
             return {}
         if path in self.answers:
