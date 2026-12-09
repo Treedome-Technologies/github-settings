@@ -1,5 +1,5 @@
 """Requirement tests for answers a real check-only run met: REQ-004, REQ-009,
-REQ-013."""
+REQ-013, REQ-020, REQ-021."""
 
 import re
 from typing import Any
@@ -270,6 +270,14 @@ def test_free_org_plan_lines_skip_and_are_never_written(
 
 # Agents secrets and variables while the Copilot coding agent is off ---------
 
+
+def left_out(item: Any, feature: str) -> list[str]:
+    """The details of a line saying it left out a feature's lists."""
+    return [
+        d for d in item[3] if "left out" in d.lower() and feature.lower() in d.lower()
+    ]
+
+
 AGENT_LINES = [
     (ORG, "secrets ("),
     (ORG, "variables ("),
@@ -281,9 +289,10 @@ AGENT_LINES = [
 def test_agents_lists_not_read_while_the_coding_agent_is_off(
     gs: Harness, argv: list[str]
 ) -> None:
-    """REQ-004, REQ-020: with the org's coding agent off, GitHub answers 404 on
-    the org's and org repos' Agents secrets and variables; those aren't asked
-    for, and the lines pass when their other lists match the policy."""
+    """REQ-021: with the org's coding agent off, GitHub answers 404 on the org's
+    and org repos' Agents secrets and variables; those aren't asked for, each
+    line says it left them out, and the lines pass when their other lists match
+    the policy."""
     fake = FakeGitHub()
     assert fake.agent_repos == "none"
     r = gs.run(argv, fake)
@@ -294,7 +303,9 @@ def test_agents_lists_not_read_while_the_coding_agent_is_off(
     ]
     assert asked == []
     for entity, label in AGENT_LINES:
-        assert r.one(entity, label)[1] == "✔", (entity, label)
+        item = r.one(entity, label)
+        assert item[1] == "✔", (entity, label)
+        assert left_out(item, "Agents"), item
 
 
 def test_agents_404_fails_while_the_coding_agent_is_on(gs: Harness) -> None:
@@ -530,14 +541,64 @@ def test_terminal_run_checks_org_graphql_reads(
     assert gs.run([], FakeGitHub(gql=gql)).one(ORG, label)[1] == "✘"
 
 
-# A 404 on a Codespaces secrets list fails its check (REQ-020) -----------------
+# A 404 on an org's Codespaces secrets list: Codespaces off (REQ-021) ----------
+
+EVIL_SECRET = {"total_count": 1, "secrets": [{"name": "EVIL", "visibility": "all"}]}
+ORG_CODESPACES_LINES = [
+    (ORG, "/orgs/acme/codespaces/secrets", "/orgs/acme/actions/secrets", "secrets ("),
+    (
+        "acme/orgpriv",
+        "/repos/acme/orgpriv/codespaces/secrets",
+        "/repos/acme/orgpriv/actions/secrets",
+        "repo secrets",
+    ),
+]
+ORG_CODESPACES_IDS = ["org", "org-repo"]
+
+
+@pytest.mark.parametrize(
+    ("entity", "path", "actions", "label"),
+    ORG_CODESPACES_LINES,
+    ids=ORG_CODESPACES_IDS,
+)
+def test_org_codespaces_404_is_left_out_and_the_line_passes(
+    gs: Harness, entity: str, path: str, actions: str, label: str
+) -> None:
+    """REQ-021: a 404 on an org's or an org repo's Codespaces secrets means the
+    org turned Codespaces off; the line leaves that list out, says so with
+    GitHub's 404, and passes."""
+    fake = FakeGitHub(routes={rf"^{path}(\?|$)": refusing(404, "Not Found")})
+    item = gs.run([], fake).one(entity, label)
+    assert item[1] == "✔", item
+    note = left_out(item, "Codespaces")
+    assert len(note) == 1 and "404" in note[0], item
+
+
+@pytest.mark.parametrize(
+    ("entity", "path", "actions", "label"),
+    ORG_CODESPACES_LINES,
+    ids=ORG_CODESPACES_IDS,
+)
+def test_org_codespaces_404_line_still_checks_its_other_lists(
+    gs: Harness, entity: str, path: str, actions: str, label: str
+) -> None:
+    """REQ-021: with its Codespaces list left out on a 404, the line still checks
+    its other lists: an unallowed Actions secret fails it."""
+    fake = FakeGitHub(
+        routes={
+            rf"^{path}(\?|$)": refusing(404, "Not Found"),
+            rf"^{actions}(\?|$)": EVIL_SECRET,
+        }
+    )
+    item = gs.run([], fake).one(entity, label)
+    assert item[1] == "✘", item
+    assert left_out(item, "Codespaces"), item
 
 
 @pytest.mark.parametrize(
     ("entity", "path", "label", "other"),
     [
         (ME, "/user/codespaces/secrets", "Codespaces secrets", "SSH authentication"),
-        (ORG, "/orgs/acme/codespaces/secrets", "secrets (", "variables ("),
         (
             "octo-user/pub",
             "/repos/octo-user/pub/codespaces/secrets",
@@ -545,13 +606,14 @@ def test_terminal_run_checks_org_graphql_reads(
             "repo variables",
         ),
     ],
-    ids=["account", "org", "repo"],
+    ids=["account", "repo"],
 )
-def test_codespaces_secrets_404_fails_its_check(
+def test_personal_codespaces_secrets_404_fails_its_check(
     gs: Harness, entity: str, path: str, label: str, other: str
 ) -> None:
-    """REQ-020: a 404 on a Codespaces secrets list fails that check, rather than
-    reading as no secrets; the other checks carry on."""
+    """REQ-020: a 404 on a personal account's or personal repo's Codespaces
+    secrets fails that check, rather than reading as no secrets or as Codespaces
+    off; the other checks carry on."""
     assert gs.run([], FakeGitHub()).one(entity, label)[1] == "✔"
     fake = FakeGitHub(routes={rf"^{path}(\?|$)": refusing(404, "Not Found")})
     r = gs.run([], fake)

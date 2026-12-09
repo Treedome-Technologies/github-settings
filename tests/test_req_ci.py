@@ -257,20 +257,14 @@ def test_ci_still_checks_the_org_secrets_apps_can_read(gs: Harness, kind: str) -
     assert r.one(ORG, ORG_SECRETS)[1] == "✘"
 
 
-@pytest.mark.parametrize(
-    ("answer", "why"),
-    [(EVIL, "unlisted"), (ApiError(404, "Not Found"), "404")],
-)
-def test_terminal_run_reads_org_codespaces_secrets(
-    gs: Harness, answer: Any, why: str
-) -> None:
-    """REQ-020: the terminal run reads the org's Codespaces secrets: an unlisted
-    one fails the org secrets line, and so does a 404."""
+def test_terminal_run_reads_org_codespaces_secrets(gs: Harness) -> None:
+    """REQ-022: unlike --ci, the terminal run reads the org's Codespaces secrets:
+    an unlisted one fails the org secrets line. (A 404 there is REQ-021's.)"""
     ok = FakeGitHub()
     assert gs.run([], ok).one(ORG, ORG_SECRETS)[1] == "✔"
     assert [c for c in ok.calls if re.search(ORG_CODESPACES, c[1])]
-    r = gs.run([], FakeGitHub(routes={rf"{ORG_CODESPACES}(\?|$)": answer}))
-    assert r.one(ORG, ORG_SECRETS)[1] == "✘", why
+    r = gs.run([], FakeGitHub(routes={rf"{ORG_CODESPACES}(\?|$)": EVIL}))
+    assert r.one(ORG, ORG_SECRETS)[1] == "✘"
 
 
 PROPERTY_APPS = "/orgs/acme/properties/installations"
