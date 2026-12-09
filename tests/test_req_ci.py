@@ -493,8 +493,8 @@ def test_ci_refuses_unless_its_repo_is_confirmed_not_public(
 ) -> None:
     """REQ-037: --ci fails closed, before any check, unless its repo is private.
 
-    At most the one read of the repo is sent, through its owner's token;
-    allow_ci_apply doesn't change that.
+    At most the one read of the repo is sent, through its owner's token, after
+    each token's installation read (REQ-023); allow_ci_apply doesn't change that.
     """
     if apply:
         allow_ci_apply(gs)
@@ -509,7 +509,15 @@ def test_ci_refuses_unless_its_repo_is_confirmed_not_public(
     with pytest.raises(SystemExit) as e:
         cli.main(["--ci", "--apply"] if apply else ["--ci"])
     assert e.value.code not in (0, None)
-    calls = [(t, c[:2]) for t, fake in gs.fakes.items() for c in fake.calls]
+    for fake in gs.fakes.values():
+        first = [is_installation_read(p) for _, p, _ in fake.calls]
+        assert first == sorted(first, reverse=True), fake.calls  # installation first
+    calls = [
+        (t, c[:2])
+        for t, fake in gs.fakes.items()
+        for c in fake.calls
+        if not is_installation_read(c[1])
+    ]
     assert set(calls) <= {("tok-a", ("GET", f"/repos/{runner}"))}
     assert not gs.summary.exists() or "✔" not in gs.summary.read_text(encoding="utf-8")
 
@@ -522,7 +530,16 @@ def test_ci_refuses_when_its_repo_answer_isnt_json(gs: Harness) -> None:
     with pytest.raises(SystemExit) as e:
         gs.run(["--ci"], make_api=gh.make_api)
     assert e.value.code not in (0, None)
-    assert [r[0] for r in shim.requests] == [f"https://api.github.com/repos/{CI_REPO}"]
+    api = "https://api.github.com"
+    urls = [r[0] for r in shim.requests]
+    others = [u for u in urls if not is_installation_read(u.removeprefix(api))]
+    assert others == [f"{api}/repos/{CI_REPO}"]
+    assert urls[-1] == others[0]  # the installation reads come first
+
+
+def is_installation_read(path: str) -> bool:
+    """Whether a request path is a token's installation read (REQ-023)."""
+    return path.startswith("/installation/repositories")
 
 
 @pytest.mark.parametrize("owner", [ME, ORG])
