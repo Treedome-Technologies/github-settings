@@ -11,6 +11,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import REAL_GET_TOKEN, TOKEN, FakeResponse, Harness, Sent
@@ -657,3 +658,36 @@ def test_token_without_scopes_header_refused(
     code, _, sent = scoped_run(gs, capsys, None)
     assert code not in (0, None)
     assert len(sent) == 1, sent
+
+
+@pytest.mark.parametrize("record", [False, True], ids=["never-set", "none"])
+def test_fake_api_without_scopes_refused(gs: Harness, record: bool) -> None:
+    """REQ-032: a terminal run whose api, though not the real one, records no
+    scopes for its first answer (github.ANSWER_SCOPES), or records None as for
+    an answer without the header, is refused after that first request."""
+    fake = FakeGitHub()
+    fake.scopes = None  # records nothing itself
+
+    def api(method: str, path: str, body: Any = None) -> Any:
+        found = fake(method, path, body)
+        if record:
+            gh.ANSWER_SCOPES.setdefault("scopes", None)
+        return found
+
+    code: int | str | None
+    try:
+        code = gs.run([], make_api=lambda token: api).rc
+    except SystemExit as e:
+        code = e.code
+    assert code not in (0, None)
+    assert len(fake.calls) == 1, fake.calls
+
+
+def test_fake_api_with_every_scope_starts(gs: Harness) -> None:
+    """REQ-032: a terminal run whose fake api records every needed scope, as a
+    classic token's first answer would, starts."""
+    fake = FakeGitHub()
+    r = gs.run([], fake)
+    assert gh.ANSWER_SCOPES.get("scopes") == ", ".join(SCOPES)
+    assert len(fake.calls) > 1
+    assert ORG in r.lines

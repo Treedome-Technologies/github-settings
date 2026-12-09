@@ -21,6 +21,7 @@ from typing import Any
 
 import wanted
 
+from github_settings import github
 from github_settings.github import ApiError
 
 ME = "octo-user"
@@ -718,6 +719,15 @@ class FakeGitHub:
         return [c for c in self.calls if c[0] != "GET"]
 
     def __call__(self, method: str, path: str, body: Any = None) -> Any:
+        """Answers a call; a classic token's answer records its scopes as the
+        real make_api records an answer's X-OAuth-Scopes (the first one wins)."""
+        found = self.answer(method, path, body)
+        if self.scopes is not None:
+            github.ANSWER_SCOPES.setdefault("scopes", self.scopes)
+        return found
+
+    def answer(self, method: str, path: str, body: Any = None) -> Any:
+        """The answer to a call, recorded in calls."""
         self.calls.append((method, path, body))
         for meth, rx in self.fail:
             if meth in (None, method) and re.search(rx, path):
