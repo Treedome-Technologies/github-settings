@@ -876,13 +876,34 @@ def test_org_secret_repos_for_selected_secrets() -> None:
 
         return call
 
+    found = orgs.secret_repos(broken(404, "/codespaces/"), base)
+    assert found == ["A B: o/r", github.CODESPACES_LEFT_OUT]
     for status, where in (
-        (404, "/codespaces/"),
+        (403, "/codespaces/"),
+        (404, "/actions/secrets?"),
         (500, "/A%20B/"),
         (409, "/actions/variables/V/"),
     ):
         with pytest.raises(ApiError):
             orgs.secret_repos(broken(status, where), base)
+
+
+def test_org_codespaces_secrets_404_is_a_note() -> None:
+    """REQ-021: a 404 on an org's Codespaces secrets is only a note, which
+    unexpected keeps as it is; any other refusal raises."""
+    path = "/orgs/o/codespaces/secrets"
+
+    def refusing(status: int) -> github.Api:
+        def api(method: str, path: str, body: Any = None) -> Any:
+            raise ApiError(status, "Not Found")
+
+        return api
+
+    found = github.org_codespaces_secrets(refusing(404), path)
+    assert found == [github.CODESPACES_LEFT_OUT]
+    assert github.unexpected([*found, "X"], []) == [found[0], "X (not allowlisted)"]
+    with pytest.raises(ApiError):
+        github.org_codespaces_secrets(refusing(403), path)
 
 
 def test_attachment_and_attach_edges() -> None:
@@ -1616,9 +1637,9 @@ def test_agents_lists_left_unread_while_the_cloud_agent_is_off() -> None:
     org_checks = dict(orgs.org_audits(off, "o"))
     repo_checks = dict(repos.repo_audits(off, "o/r", off("GET", "/repos/o/r")))
     for label in labels:
-        assert org_checks[label]() == []
+        assert org_checks[label]() == [github.AGENTS_LEFT_OUT]
     for label in repo_labels:
-        assert repo_checks[label]() == []
+        assert repo_checks[label]() == [github.AGENTS_LEFT_OUT]
     assert not any("/agents/" in p for p in calls)
     assert sum(p.endswith("/coding-agent/permissions") for p in calls) == 1
     for setting in ("all", None):

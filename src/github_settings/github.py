@@ -309,6 +309,25 @@ class Skip(Exception):
     """
 
 
+class Note(str):
+    """
+    Note
+
+    A detail a check returns that isn't a problem: unexpected keeps it as it
+    is, and a check that finds only notes passes, showing them.
+    """
+
+
+# The notes on a line that leaves out lists GitHub won't read while the org
+# has turned their feature off (REQ-021).
+AGENTS_LEFT_OUT = Note(
+    "Agents secrets and variables left out: the org's cloud agent is off"
+)
+CODESPACES_LEFT_OUT = Note(
+    "Codespaces secrets left out: GitHub answers 404 (Codespaces is off for the org)"
+)
+
+
 # Why the app run skips a check: reading it needs write or admin access, or a
 # permission no GitHub App has (GitHub's "Permissions required for GitHub
 # Apps"), and the apps are read-only.
@@ -1048,6 +1067,30 @@ def secret_names(api: Api, path: str) -> list[str]:
     return listed(api, path, "secrets")
 
 
+def org_codespaces_secrets(api: Api, path: str) -> list[str]:
+    """
+    org_codespaces_secrets
+
+    Lists the names of an org's or org repo's Codespaces secrets. GitHub
+    answers 404 while the org has Codespaces off, and the API can't read that
+    setting, so a 404 leaves the list out with a note (REQ-021).
+
+    Args:
+        api (callable): The API function from make_api.
+        path (str): /orgs/ORG/codespaces/secrets or
+            /repos/OWNER/REPO/codespaces/secrets.
+
+    Returns:
+        list[str]: Secret names, or only CODESPACES_LEFT_OUT on a 404.
+    """
+    try:
+        return secret_names(api, path)
+    except ApiError as err:
+        if err.status != 404:
+            raise
+        return [CODESPACES_LEFT_OUT]
+
+
 def variable_names(api: Api, path: str) -> list[str]:
     """
     variable_names
@@ -1116,17 +1159,21 @@ def unexpected(found: Iterable[str], allowed: Iterable[str]) -> list[str]:
     """
     unexpected
 
-    Keeps the names that aren't on an allowlist.
+    Keeps the names that aren't on an allowlist, and every Note as it is.
 
     Args:
-        found (list[str]): Names read from GitHub.
+        found (list[str]): Names read from GitHub, and notes.
         allowed (iterable[str]): The allowlist.
 
     Returns:
-        list[str]: Names not on the allowlist, each marked as such.
+        list[str]: Names not on the allowlist, each marked as such, and notes.
     """
     allowed = set(allowed)
-    return [f"{name} (not allowlisted)" for name in found if name not in allowed]
+    return [
+        name if isinstance(name, Note) else f"{name} (not allowlisted)"
+        for name in found
+        if isinstance(name, Note) or name not in allowed
+    ]
 
 
 def hook_problems(hooks: Iterable[dict[str, Any]], allowed: Iterable[str]) -> list[str]:
@@ -1206,9 +1253,9 @@ def run_audits(audits: Iterable[Audit], skip: Iterable[str] = ()) -> bool:
     run_audits
 
     Runs read-only checks and logs each: a check passes when it finds
-    nothing wrong, and fails with what it found. A check the policy's
-    skip_checks names, one that raises Skip, and one GitHub refuses for the
-    plan (REQ-004) get a skip line instead.
+    nothing wrong (only notes, shown as its details), and fails with what it
+    found. A check the policy's skip_checks names, one that raises Skip, and
+    one GitHub refuses for the plan (REQ-004) get a skip line instead.
 
     Args:
         audits (list[tuple[str, callable]]): (label, check).
@@ -1235,8 +1282,8 @@ def run_audits(audits: Iterable[Audit], skip: Iterable[str] = ()) -> bool:
             item("fail", label, [f"can't read ({err})"])
             failed = True
             continue
-        if not found:
-            item("pass", label)
+        if all(isinstance(f, Note) for f in found):
+            item("pass", label, found)
         else:
             item("fail", label, found)
             failed = True

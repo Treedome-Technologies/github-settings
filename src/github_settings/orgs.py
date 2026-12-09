@@ -11,7 +11,9 @@ from urllib.parse import quote
 
 from github_settings import policy
 from github_settings.github import (
+    AGENTS_LEFT_OUT,
     APP_UNREADABLE,
+    CODESPACES_LEFT_OUT,
     ORG_BANNER_QUERY,
     ORG_DOMAINS_QUERY,
     ORG_IP_ALLOW_LIST_QUERY,
@@ -37,6 +39,7 @@ from github_settings.github import (
     limit_found,
     listed,
     names,
+    org_codespaces_secrets,
     paged,
     preferences,
     run_audits,
@@ -923,22 +926,31 @@ def secret_repos(api: Api, base: str) -> list[str]:
     which repos those are; a failed read of those repos fails the check.
     Agents lists aren't read while the org's cloud agent is off
     (agents_off), nor the Codespaces list in the app run (GitHub Apps
-    can't read it).
+    can't read it); a 404 on the Codespaces list means the org has
+    Codespaces off (REQ-021). Each list left out adds its note once.
 
     Args:
         api (callable): The API function from make_api.
         base (str): /orgs/ORG.
 
     Returns:
-        list[str]: "NAME: OWNER/REPO" entries.
+        list[str]: "NAME: OWNER/REPO" entries, then notes.
     """
     found = []
+    notes: list[str] = []
     for kind, key in SECRET_KINDS:
         if kind.startswith("agents/") and agents_off(api, base.split("/")[2]):
+            notes += [] if AGENTS_LEFT_OUT in notes else [AGENTS_LEFT_OUT]
             continue
         if kind.startswith("codespaces/") and RUN["app"]:
             continue
-        listing = api("GET", f"{base}/{kind}?per_page=100") or {}
+        try:
+            listing = api("GET", f"{base}/{kind}?per_page=100") or {}
+        except ApiError as err:
+            if err.status != 404 or not kind.startswith("codespaces/"):
+                raise
+            notes.append(CODESPACES_LEFT_OUT)
+            continue
         for entry in listing.get(key, []):
             if entry.get("visibility") != "selected":
                 continue
@@ -947,7 +959,7 @@ def secret_repos(api: Api, base: str) -> list[str]:
                 api, f"{base}/{kind}/{name}/repositories?per_page=100", "repositories"
             )
             found += [f"{entry['name']}: {r['full_name']}" for r in repos]
-    return found
+    return found + notes
 
 
 def actions_repos(api: Api, base: str) -> list[str]:
@@ -1214,11 +1226,19 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
             lambda: unexpected(
                 [
                     n
-                    for kind in ("actions", "dependabot", "codespaces", "agents")
-                    if kind != "codespaces" or not RUN["app"]
-                    if kind != "agents" or not agents_off(api, org)
+                    for kind in ("actions", "dependabot")
                     for n in secret_names(api, f"{base}/{kind}/secrets")
-                ],
+                ]
+                + (
+                    []
+                    if RUN["app"]
+                    else org_codespaces_secrets(api, f"{base}/codespaces/secrets")
+                )
+                + (
+                    [AGENTS_LEFT_OUT]
+                    if agents_off(api, org)
+                    else secret_names(api, f"{base}/agents/secrets")
+                ),
                 pol["allowed_secrets"],
             ),
         ),
@@ -1227,7 +1247,7 @@ def org_audits(api: Api, org: str, me: str = "") -> list[Audit]:
             lambda: unexpected(
                 variable_names(api, f"{base}/actions/variables")
                 + (
-                    []
+                    [AGENTS_LEFT_OUT]
                     if agents_off(api, org)
                     else variable_names(api, f"{base}/agents/variables")
                 ),

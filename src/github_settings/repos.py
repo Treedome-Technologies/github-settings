@@ -17,6 +17,7 @@ from github_settings import policy
 # The tool's GraphQL documents, which the API guard allows exactly, live in
 # github.py; re-exported here, where the repo steps use them.
 from github_settings.github import (
+    AGENTS_LEFT_OUT,
     APP_UNREADABLE,
     REPO_MERGE_QUEUE_QUERY,
     REPO_SOCIAL_PREVIEW_QUERY,
@@ -39,6 +40,7 @@ from github_settings.github import (
     limit_found,
     listed,
     names,
+    org_codespaces_secrets,
     paged,
     plan_limit,
     preferences,
@@ -1222,10 +1224,10 @@ def repo_variables(api: Api, base: str, agents: bool = True) -> list[str]:
         api (callable): The API function from make_api.
         base (str): /repos/OWNER/REPO.
         agents (bool): Read the Agents list (False: the org's cloud agent is
-            off, and GitHub answers 404).
+            off, and GitHub answers 404; the list is left out with a note).
 
     Returns:
-        list[str]: Variable names.
+        list[str]: Variable names, then any note.
     """
     found = variable_names(api, f"{base}/actions/variables")
     if agents:
@@ -1235,10 +1237,12 @@ def repo_variables(api: Api, base: str, agents: bool = True) -> list[str]:
             f"{env}/{n}"
             for n in variable_names(api, f"{environment_path(base, env)}/variables")
         ]
-    return found
+    return found + ([] if agents else [AGENTS_LEFT_OUT])
 
 
-def repo_secrets(api: Api, base: str, agents: bool = True) -> list[str]:
+def repo_secrets(
+    api: Api, base: str, agents: bool = True, org: bool = False
+) -> list[str]:
     """
     repo_secrets
 
@@ -1251,15 +1255,23 @@ def repo_secrets(api: Api, base: str, agents: bool = True) -> list[str]:
         api (callable): The API function from make_api.
         base (str): /repos/OWNER/REPO.
         agents (bool): Read the Agents list (False: the org's cloud agent is
-            off, and GitHub answers 404).
+            off, and GitHub answers 404; the list is left out with a note).
+        org (bool): An org repo, whose Codespaces 404 means the org has
+            Codespaces off (REQ-021); a personal repo's fails.
 
     Returns:
-        list[str]: Secret names.
+        list[str]: Secret names, then any notes.
     """
-    kinds = ["actions", "dependabot"] + (["agents"] if agents else [])
+    found = [
+        n
+        for k in ("actions", "dependabot") + (("agents",) if agents else ())
+        for n in secret_names(api, f"{base}/{k}/secrets")
+    ]
     if not RUN["app"]:
-        kinds.append("codespaces")
-    found = [n for k in kinds for n in secret_names(api, f"{base}/{k}/secrets")]
+        codespaces = org_codespaces_secrets if org else secret_names
+        found += codespaces(api, f"{base}/codespaces/secrets")
+    if not agents:
+        found.append(AGENTS_LEFT_OUT)
     for env in environments(api, base):
         found += [
             f"{env}/{n}"
@@ -1560,7 +1572,7 @@ def repo_audits(api: Api, repo: str, info: dict[str, Any], me: str = "") -> list
             "repo secrets (Actions, Dependabot, Codespaces, Agents, environments): "
             "only allowed_secrets",
             lambda: unexpected(
-                repo_secrets(api, base, agents()), pol["allowed_secrets"]
+                repo_secrets(api, base, agents(), is_org), pol["allowed_secrets"]
             ),
         ),
         (

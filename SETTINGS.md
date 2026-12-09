@@ -63,8 +63,8 @@ Applies to: every repo of that kind, forks and archived repos included (archived
 | Repo | environment branch policies and protection rules: only allowed_environment_rules | reported | all repos | Which branches may deploy to each environment, and the checks a deployment waits for. | Free; private repos: Pro or Team |
 | Repo | Pages: HTTPS enforced if there's a site | reported | all repos | Whether a Pages website, if the repo has one, is served only over HTTPS (`repo.pages_https_enforced`). | Free; private repos: Pro or Team |
 | Repo | deploy keys: only allowed_deploy_keys | reported | all repos | SSH keys that let one machine read or write the repo. | Free |
-| Repo | repo secrets (Actions, Dependabot, Codespaces, Agents, environments): only allowed_secrets | reported | all repos | Secret names (never values) stored in the repo. | Free |
-| Repo | repo variables (Actions, Agents, environments): only allowed_variables | reported | all repos | Variables, plain text anyone with read access sees. | Free |
+| Repo | repo secrets (Actions, Dependabot, Codespaces, Agents, environments): only allowed_secrets | reported | all repos | Secret names (never values) stored in the repo. In an org repo, an org's cloud agent being off, or a 404 on Codespaces secrets (Codespaces off), leaves that list out, said on the line. | Free |
+| Repo | repo variables (Actions, Agents, environments): only allowed_variables | reported | all repos | Variables, plain text anyone with read access sees. In an org repo, an org's cloud agent being off leaves the Agents list out, said on the line. | Free |
 | Repo | autolinks: only allowed_autolinks | reported | all repos | Autolinks, which turn text like TICKET-123 into links to an outside site. | Free |
 | Repo | required fields set (Settings → General) | preference | all repos | Repo fields that must be set, such as the description (`repo.filled`). | Free |
 | Repo | template repository (Settings → General) | preference | all repos | Whether the repo offers 'Use this template' (`repo.is_template`). | Free |
@@ -118,9 +118,9 @@ Applies to: every repo of that kind, forks and archived repos included (archived
 | Org | two_factor_requirement_enabled (by hand: Settings → Authentication security) | reported | org | Whether everyone in the org must use two-factor authentication (`org.manual_settings`). | Free |
 | Org | members without two-factor authentication: only allowed_without_2fa | reported | org | Anyone in the org with no second login factor. | Free |
 | Org | members with insecure two-factor methods (text messages): only allowed_insecure_2fa | reported | org | Anyone using text-message codes, which SIM swaps can hijack. | Free |
-| Org | secrets (Actions, Dependabot, Codespaces, Agents): only allowed_secrets | reported | org | Org secret names (never values). | Free |
-| Org | variables (Actions, Agents): only allowed_variables | reported | org | Org variables, plain text shared with repos. | Free |
-| Org | secrets and variables reaching selected repos: only allowed_secret_repos | reported | org | For each org secret or variable shared with selected repos, which repos those are. | Free |
+| Org | secrets (Actions, Dependabot, Codespaces, Agents): only allowed_secrets | reported | org | Org secret names (never values). The cloud agent being off, or a 404 on Codespaces secrets (Codespaces off), leaves that list out, said on the line. | Free |
+| Org | variables (Actions, Agents): only allowed_variables | reported | org | Org variables, plain text shared with repos. The cloud agent being off leaves the Agents list out, said on the line. | Free |
+| Org | secrets and variables reaching selected repos: only allowed_secret_repos | reported | org | For each org secret or variable shared with selected repos, which repos those are. Leaves out Agents and Codespaces lists as the org secrets line does. | Free |
 | Org | Dependabot private registries: only allowed_private_registries (Settings → Secrets and variables → Private registries) | reported | org | Private registries, which store credentials Dependabot uses. | Free |
 | Org | OIDC subject claim | managed | org | GitHub's default subject claim or a custom template for the org's workflows (`org.oidc_default_subject`). | Free |
 | Org | OIDC custom property claims: only allowed_oidc_properties | reported | org | Custom properties added to the org's OIDC tokens, which cloud providers may trust. | Free |
