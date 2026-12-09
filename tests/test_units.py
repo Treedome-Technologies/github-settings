@@ -38,7 +38,7 @@ def http_error(status: int, body: bytes) -> urllib.error.HTTPError:
 
 
 def test_api_sends_json_and_parses_answers() -> None:
-    """REQ-031: requests go only to the GitHub API, with the token and JSON body."""
+    """REQ-032: requests go only to the GitHub API, with the token and JSON body."""
     api = github.make_api("tok", writes=True)
     with mock.patch("urllib.request.urlopen", return_value=Response(b'{"a": 1}')) as op:
         assert api("PATCH", "/repos/o/r", {"has_wiki": False}) == {"a": 1}
@@ -65,7 +65,7 @@ def test_api_errors_carry_status_and_message() -> None:
 
 @pytest.mark.parametrize("path", ["@evil.example/x", "x", ""])
 def test_api_refuses_paths_that_could_change_the_host(path: str) -> None:
-    """REQ-031: the token never goes anywhere but api.github.com."""
+    """REQ-032: the token never goes anywhere but api.github.com."""
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         github.make_api("tok")("GET", path)
     op.assert_not_called()
@@ -108,7 +108,7 @@ def test_item_before_any_heading_is_only_logged() -> None:
 
 
 def test_report_is_written_with_data_escaped(tmp_path: Path) -> None:
-    """REQ-035, REQ-036: a local report with results as data, never HTML."""
+    """REQ-036, REQ-037: a local report with results as data, never HTML."""
     github.heading("</script><b>x", "personal account")
     github.item("pass", "ok")
     out = tmp_path / "r.html"
@@ -137,7 +137,7 @@ def test_hidden_org_membership_is_found() -> None:
 
 
 def test_token_is_asked_for_at_a_terminal() -> None:
-    """REQ-032: the token comes only from a hidden prompt, and can't be empty."""
+    """REQ-033: the token comes only from a hidden prompt, and can't be empty."""
     with (
         mock.patch("sys.stdin.isatty", return_value=True),
         mock.patch("getpass.getpass", return_value=" tok \n"),
@@ -182,7 +182,7 @@ def test_clean_run_returns_zero_and_entry_exits_with_it() -> None:
 def test_token_reaches_neither_log_nor_report(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """REQ-033: a full run leaves the token out of the log and report."""
+    """REQ-034: a full run leaves the token out of the log and report."""
     caplog.set_level(logging.DEBUG)
     token = "test-token-not-real"  # noqa: S105 (a stand-in, not a credential)
     report = tmp_path / "report.html"
@@ -201,7 +201,7 @@ def test_token_reaches_neither_log_nor_report(
 
 
 def test_redirects_are_followed_only_within_the_api() -> None:
-    """REQ-031: a redirect within api.github.com is followed; any other is refused."""
+    """REQ-032: a redirect within api.github.com is followed; any other is refused."""
     handler = github.SameHostRedirect()
     req = urllib.request.Request("https://api.github.com/a")
     req.add_header("Authorization", "Bearer x")
@@ -218,7 +218,7 @@ def test_redirects_are_followed_only_within_the_api() -> None:
 
 
 def test_closed_stdin_is_refused() -> None:
-    """REQ-032: a closed standard input counts as no terminal."""
+    """REQ-033: a closed standard input counts as no terminal."""
     with (
         mock.patch("sys.stdin.isatty", side_effect=ValueError("closed")),
         pytest.raises(SystemExit),
@@ -308,7 +308,7 @@ def test_a_step_whose_wanted_value_cant_be_read_fails_alone() -> None:
 
 
 def test_api_description_edge_shapes() -> None:
-    """REQ-025, REQ-027: odd description shapes give no fields instead of failing."""
+    """REQ-026, REQ-028: odd description shapes give no fields instead of failing."""
     from github_settings import apicheck
 
     spec: dict[str, Any] = {
@@ -320,7 +320,7 @@ def test_api_description_edge_shapes() -> None:
 
 
 def test_schema_size_budget_stops_a_huge_schema() -> None:
-    """REQ-026, REQ-027: a schema that fans out past the budget is refused."""
+    """REQ-027, REQ-028: a schema that fans out past the budget is refused."""
     from github_settings import apicheck
 
     wide: dict[str, Any] = {"allOf": [{"properties": {"a": {}}}] * 50}
@@ -364,7 +364,7 @@ def test_read_only_api_sends_graphql_queries() -> None:
 )
 @pytest.mark.parametrize("writes", [False, True])
 def test_api_refuses_queries_but_the_tools_own(document: str, writes: bool) -> None:
-    """REQ-012, REQ-034: a plain query other than REPO_QUERY isn't sent."""
+    """REQ-012, REQ-035: a plain query other than REPO_QUERY isn't sent."""
     api = github.make_api("tok", writes=writes)
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         github.graphql(api, document, {"a": "b"})
@@ -420,7 +420,7 @@ def test_graphql_mutations_only_with_writes() -> None:
     ],
 )
 def test_graphql_bodies_pass_the_visibility_guard(variables: dict[str, Any]) -> None:
-    """REQ-034: visibility keys in GraphQL variables or their input are refused."""
+    """REQ-035: visibility keys in GraphQL variables or their input are refused."""
     api = github.make_api("tok", writes=True)
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
         github.graphql(api, repos.REPO_MUTATION, variables)
@@ -760,7 +760,7 @@ def test_every_api_error_names_its_path() -> None:
 def test_change_guard_refuses_what_the_tool_never_does(
     method: str, path: str, body: Any
 ) -> None:
-    """REQ-034: no odd method, GET body, transfer, delete, rename or wider
+    """REQ-035: no odd method, GET body, transfer, delete, rename or wider
     mutation reaches GitHub, even with writes."""
     api = github.make_api("tok", writes=True)
     with mock.patch("urllib.request.urlopen") as op, pytest.raises(ValueError):
@@ -928,7 +928,7 @@ def test_cli_edges_fail_one_line_each(caplog: pytest.LogCaptureFixture) -> None:
 
 
 def test_unknown_fields_fail_the_run() -> None:
-    """REQ-025: a field the snapshot doesn't know fails, naming it."""
+    """REQ-026: a field the snapshot doesn't know fails, naming it."""
     lines, patch = recorded(cli)
     with patch, mock.patch.object(cli, "heading"):
         assert cli.unknown_fields() == 0
@@ -978,7 +978,7 @@ def tiny_schema(extra: str = "") -> str:
 def test_check_and_update_api_snapshots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """REQ-026, REQ-027: --update-api-snapshot writes both snapshots;
+    """REQ-027, REQ-028: --update-api-snapshot writes both snapshots;
     --check-api passes on them and fails on any change or failed download."""
     caplog.set_level(logging.INFO)
     monkeypatch.setattr(apicheck, "SNAPSHOT_PATH", tmp_path / "rest.json")
@@ -1003,7 +1003,7 @@ def test_check_and_update_api_snapshots(
 
 
 def test_downloads_are_capped_and_parsed() -> None:
-    """REQ-026: downloads stop at their size cap; the description
+    """REQ-027: downloads stop at their size cap; the description
     must be a JSON object and the schema UTF-8 text."""
 
     def answer(*_: Any, **__: Any) -> Response:
@@ -1021,7 +1021,7 @@ def test_downloads_are_capped_and_parsed() -> None:
 
 
 def test_description_edges() -> None:
-    """REQ-026: $refs, nesting, arrays and odd content in the description."""
+    """REQ-027: $refs, nesting, arrays and odd content in the description."""
     spec: dict[str, Any] = {
         "loop": {"$ref": "#/loop"},
         "s": {"properties": {"x": {}}},
@@ -1071,7 +1071,7 @@ def test_description_edges() -> None:
 
 
 def test_graphql_schema_language_is_read() -> None:
-    """REQ-026: descriptions, arguments, defaults, directives, extensions and
+    """REQ-027: descriptions, arguments, defaults, directives, extensions and
     definitions without fields all read; a broken schema is refused."""
     text = '''
     schema { query: Query }
@@ -1120,7 +1120,7 @@ def test_graphql_schema_language_is_read() -> None:
 
 
 def test_snapshot_comparisons_name_each_change() -> None:
-    """REQ-026: every endpoint, field, type and mutation added or gone."""
+    """REQ-027: every endpoint, field, type and mutation added or gone."""
     old = {"endpoints": ["PUT /a"], "fields": {"/r": ["x"]}, "bodies": {}}
     new = {
         "endpoints": ["PUT /b"],
@@ -1146,7 +1146,7 @@ def test_snapshot_comparisons_name_each_change() -> None:
 
 
 def test_live_answers_matched_to_templates() -> None:
-    """REQ-025: {path} takes the rest, the most literal template wins, and
+    """REQ-026: {path} takes the rest, the most literal template wins, and
     answer keys come from objects and lists of objects."""
     templates = ["/repos/{owner}/{repo}/contents/{path}", "/repos/{owner}/{repo}/{x}"]
     assert apicheck.match("/repos/o/r/contents/a/b", templates) == templates[0]
@@ -1415,7 +1415,7 @@ def test_copilot_code_review_policy_runner_and_effort(
 def test_app_run_skips_what_no_read_only_app_can_read(
     label: str, preference: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """REQ-021: reads needing write or admin access, and the banner (no app
+    """REQ-022: reads needing write or admin access, and the banner (no app
     permission), skip in the app run without a read; the terminal run reads."""
     calls: list[str] = []
 
@@ -1439,7 +1439,7 @@ def test_app_run_skips_what_no_read_only_app_can_read(
 def test_app_run_skips_steps_whose_read_needs_write(
     path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """REQ-021: the creation cap and Code quality need write access to read, so
+    """REQ-022: the creation cap and Code quality need write access to read, so
     the app run skips them without a read (the org's cap too)."""
     monkeypatch.setitem(github.RUN, "app", True)
     with pytest.raises(github.Skip):

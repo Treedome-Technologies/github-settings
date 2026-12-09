@@ -452,7 +452,7 @@ def app_world(owner: str) -> FakeGitHub:
 
 @pytest.mark.parametrize("label", [row[0] for row in APP_REFUSED])
 def test_ci_skips_org_graphql_reads_apps_cant_make(gs: Harness, label: str) -> None:
-    """REQ-021: GitHub refuses verified domains, IP allow lists and the email
+    """REQ-022: GitHub refuses verified domains, IP allow lists and the email
     notification restriction to app tokens, so --ci prints a skip line saying the
     terminal run checks each, never asks for them, and fails nothing for them."""
     r = gs.run(["--ci"], make_api=gs.ci(world=app_world))
@@ -471,7 +471,7 @@ def test_ci_skips_org_graphql_reads_apps_cant_make(gs: Harness, label: str) -> N
 
 
 def test_ci_other_org_lines_unaffected_by_app_refusals(gs: Harness) -> None:
-    """REQ-021: the app run doesn't depend on the three reads: the org's other
+    """REQ-022: the app run doesn't depend on the three reads: the org's other
     lines come out as when GitHub answers them."""
     plain = gs.run(["--ci"], make_api=gs.ci())
     refused = gs.run(["--ci"], make_api=gs.ci(world=app_world))
@@ -524,7 +524,7 @@ def test_ci_other_org_lines_unaffected_by_app_refusals(gs: Harness) -> None:
 def test_terminal_run_checks_org_graphql_reads(
     gs: Harness, label: str, gql: dict[str, Any]
 ) -> None:
-    """REQ-021: the terminal run still checks all three: each passes at the
+    """REQ-022: the terminal run still checks all three: each passes at the
     policy's value and fails off it."""
     assert gs.run([], FakeGitHub()).one(ORG, label)[1] == "✔"
     assert gs.run([], FakeGitHub(gql=gql)).one(ORG, label)[1] == "✘"

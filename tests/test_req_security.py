@@ -1,6 +1,6 @@
-"""Requirement tests REQ-031..REQ-035: tokens, the visibility guard, escaping.
+"""Requirement tests REQ-032..REQ-036: tokens, the visibility guard, escaping.
 
-Also the README's guarantees beyond REQ-034 and REQ-012 (never renames,
+Also the README's guarantees beyond REQ-035 and REQ-012 (never renames,
 transfers or deletes; five methods; fixed GraphQL documents), which no REQ-
 covers since the rescope; their tests cite §1 Out of scope.
 """
@@ -28,7 +28,7 @@ TEMPLATE = Path(__file__).parent.parent / "src/github_settings/report_template.h
     "path", ["@evil.example/x", "evil.example/x", "https://evil.example/x", ""]
 )
 def test_path_that_could_change_host_refused(gs: Harness, path: str) -> None:
-    """REQ-031: a path not starting with / is refused before anything is sent."""
+    """REQ-032: a path not starting with / is refused before anything is sent."""
     shim = gs.wire(lambda token: FakeGitHub())
     with pytest.raises(ValueError, match="refusing"):
         gh.make_api(TOKEN)("GET", path)
@@ -36,7 +36,7 @@ def test_path_that_could_change_host_refused(gs: Harness, path: str) -> None:
 
 
 def test_full_run_only_talks_to_api(gs: Harness) -> None:
-    """REQ-031: every request of an --apply run goes to https://api.github.com/."""
+    """REQ-032: every request of an --apply run goes to https://api.github.com/."""
     fake = FakeGitHub()
     shim = gs.wire(lambda token: fake)
     gs.run(["--apply"], make_api=gh.make_api)
@@ -54,7 +54,7 @@ def test_full_run_only_talks_to_api(gs: Harness) -> None:
     ],
 )
 def test_token_not_sent_after_redirect_off_api(gs: Harness, target: str) -> None:
-    """REQ-031: no token is sent after a redirect away from https://api.github.com."""
+    """REQ-032: no token is sent after a redirect away from https://api.github.com."""
 
     def respond(sent: list[Sent]) -> FakeResponse:
         if len(sent) == 1:
@@ -69,7 +69,7 @@ def test_token_not_sent_after_redirect_off_api(gs: Harness, target: str) -> None
 
 
 def test_token_only_from_hidden_prompt(gs: Harness) -> None:
-    """REQ-032: outside --ci the token comes from getpass, never the environment."""
+    """REQ-033: outside --ci the token comes from getpass, never the environment."""
     gs.mp.setenv("GITHUB_TOKEN", "env-github-token")
     gs.mp.setenv("GH_TOKEN", "env-gh-token")
     gs.mp.setenv("GITHUB_SETTINGS_TOKENS", "octo-user env-app-token")
@@ -90,7 +90,7 @@ def test_token_only_from_hidden_prompt(gs: Harness) -> None:
 @pytest.mark.parametrize("argv", [[], ["--apply"], ["--apply", "octo-user/pub"]])
 @pytest.mark.parametrize("closed", [False, True])
 def test_no_terminal_refused(gs: Harness, argv: list[str], closed: bool) -> None:
-    """REQ-032: outside --ci, if stdin isn't a terminal, it stops before any prompt."""
+    """REQ-033: outside --ci, if stdin isn't a terminal, it stops before any prompt."""
     stdin = io.StringIO()
     if closed:
         stdin.close()
@@ -136,7 +136,7 @@ def token_run(
 def test_token_never_logged(
     gs: Harness, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
-    """REQ-033: no token appears in any log or output, even on failed calls."""
+    """REQ-034: no token appears in any log or output, even on failed calls."""
     text, _ = token_run(gs, argv, capsys)
     assert "Summary" in text
     assert TOKEN not in text
@@ -146,7 +146,7 @@ def test_token_never_logged(
 def test_token_never_written_to_disk(
     gs: Harness, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
-    """REQ-033: no file the run opens for writing (report, summary...) has a token."""
+    """REQ-034: no file the run opens for writing (report, summary...) has a token."""
     _, files = token_run(gs, argv, capsys)
     assert gs.report.resolve() in files
     assert [
@@ -157,7 +157,7 @@ def test_token_never_written_to_disk(
 @pytest.mark.parametrize("method", ["PUT", "PATCH", "POST"])
 @pytest.mark.parametrize("key", ["private", "visibility", "archived"])
 def test_visibility_keys_refused(gs: Harness, method: str, key: str) -> None:
-    """REQ-034: even with writes on, a body with such a top-level key is refused."""
+    """REQ-035: even with writes on, a body with such a top-level key is refused."""
     shim = gs.wire(lambda token: FakeGitHub())
     api = gh.make_api(TOKEN, writes=True)
     with pytest.raises(ValueError, match=rf"refusing to send .*\b{key}\b"):
@@ -168,7 +168,7 @@ def test_visibility_keys_refused(gs: Harness, method: str, key: str) -> None:
 
 
 def test_apply_bodies_pass_the_guard(gs: Harness) -> None:
-    """REQ-034: the tool's own --apply writes are all sent, none with such a key."""
+    """REQ-035: the tool's own --apply writes are all sent, none with such a key."""
     fake = FakeGitHub()
     shim = gs.wire(lambda token: fake)
     r = gs.run(["--apply"], make_api=gh.make_api)
@@ -469,7 +469,7 @@ def test_org_budget_writes_sent(
 
 
 def test_mutation_with_extra_variables_refused(gs: Harness) -> None:
-    """REQ-034 (README → Guarantees: fixed GraphQL documents): the tool's
+    """REQ-035 (README → Guarantees: fixed GraphQL documents): the tool's
     mutation with any variable but input is refused."""
     body = repo_mutation(hasSponsorshipsEnabled=False)
     body["variables"]["extra"] = 1  # type: ignore[index]
@@ -509,7 +509,7 @@ def hostile_summary(gs: Harness) -> str:
 
 
 def test_summary_shows_github_text_only_in_code_spans(gs: Harness) -> None:
-    """REQ-035: GitHub text lands only inside code spans, which render nothing.
+    """REQ-036: GitHub text lands only inside code spans, which render nothing.
 
     Outside code spans no piece of it is left, and no backtick or newline in it
     can end its span early.
@@ -528,7 +528,7 @@ def test_summary_shows_github_text_only_in_code_spans(gs: Harness) -> None:
     "payload", ["</script><img src=x onerror=alert(2)>", "<!--<script>alert(2)//"]
 )
 def test_report_shows_github_text_plainly(gs: Harness, payload: str) -> None:
-    """REQ-035: GitHub text in the report can't end or re-open its script element."""
+    """REQ-036: GitHub text in the report can't end or re-open its script element."""
     keys = [{"id": 1, "title": payload, "key": "k"}]
     gs.run([], FakeGitHub(repos={ME: []}, orgs=(), routes={r"^/user/keys": keys}))
     html = gs.report.read_text(encoding="utf-8")
@@ -539,7 +539,7 @@ def test_report_shows_github_text_plainly(gs: Harness, payload: str) -> None:
 
 
 def test_report_template_sets_text_not_html() -> None:
-    """REQ-035: the report page sets text only as text, never parses it as HTML."""
+    """REQ-036: the report page sets text only as text, never parses it as HTML."""
     page = TEMPLATE.read_text(encoding="utf-8")
     script = page[page.index("<script>") :]
     assert "textContent" in script or "createTextNode" in script
@@ -564,7 +564,7 @@ def test_report_template_sets_text_not_html() -> None:
     assert not re.search(r"setTimeout\(\s*[\"'`]|setInterval\(\s*[\"'`]", script)
 
 
-# REQ-032: the terminal token's scopes ------------------------------------------
+# REQ-033: the terminal token's scopes ------------------------------------------
 
 
 def scoped_run(
@@ -590,7 +590,7 @@ def scoped_run(
 def test_token_with_every_scope_starts(
     gs: Harness, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """REQ-032: a classic token with every scope the tool needs starts the run."""
+    """REQ-033: a classic token with every scope the tool needs starts the run."""
     _, text, sent = scoped_run(gs, capsys, list(SCOPES))
     assert len(sent) > 1
     assert ORG in text and ME in text
@@ -619,7 +619,7 @@ def test_token_missing_a_scope_refused(
     scopes: list[str],
     missing: list[str],
 ) -> None:
-    """REQ-032: a token lacking a scope the tool needs (a child scope doesn't meet
+    """REQ-033: a token lacking a scope the tool needs (a child scope doesn't meet
     its parent) is refused after the first request, naming each missing scope."""
     code, text, sent = scoped_run(gs, capsys, scopes)
     assert code not in (0, None)
@@ -643,7 +643,7 @@ def test_token_missing_a_scope_refused(
 def test_parent_scope_meets_its_child(
     gs: Harness, capsys: pytest.CaptureFixture[str], child: str, parent: str
 ) -> None:
-    """REQ-032: a parent scope meets the child scope the tool needs."""
+    """REQ-033: a parent scope meets the child scope the tool needs."""
     scopes = [parent if s == child else s for s in SCOPES]
     _, text, sent = scoped_run(gs, capsys, scopes)
     assert len(sent) > 1
@@ -653,7 +653,7 @@ def test_parent_scope_meets_its_child(
 def test_token_without_scopes_header_refused(
     gs: Harness, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """REQ-032: answers without X-OAuth-Scopes (not a classic token) refuse the
+    """REQ-033: answers without X-OAuth-Scopes (not a classic token) refuse the
     run after the first request."""
     code, _, sent = scoped_run(gs, capsys, None)
     assert code not in (0, None)
@@ -662,7 +662,7 @@ def test_token_without_scopes_header_refused(
 
 @pytest.mark.parametrize("record", [False, True], ids=["never-set", "none"])
 def test_fake_api_without_scopes_refused(gs: Harness, record: bool) -> None:
-    """REQ-032: a terminal run whose api, though not the real one, records no
+    """REQ-033: a terminal run whose api, though not the real one, records no
     scopes for its first answer (github.ANSWER_SCOPES), or records None as for
     an answer without the header, is refused after that first request."""
     fake = FakeGitHub()
@@ -684,7 +684,7 @@ def test_fake_api_without_scopes_refused(gs: Harness, record: bool) -> None:
 
 
 def test_fake_api_with_every_scope_starts(gs: Harness) -> None:
-    """REQ-032: a terminal run whose fake api records every needed scope, as a
+    """REQ-033: a terminal run whose fake api records every needed scope, as a
     classic token's first answer would, starts."""
     fake = FakeGitHub()
     r = gs.run([], fake)

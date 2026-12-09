@@ -140,7 +140,7 @@ def check_scopes() -> None:
     check_scopes
 
     Refuses a terminal run's token unless the first answer to it named every
-    scope in NEEDED_SCOPES, or a parent of it (REQ-032). An answer without the
+    scope in NEEDED_SCOPES, or a parent of it (REQ-033). An answer without the
     scopes header means the token isn't a classic one; with nothing recorded
     the scopes can't be confirmed, so the run is refused the same way.
 
@@ -304,7 +304,7 @@ def check_with_app(
     The CI run: checks each installation's owner and the repos it can see,
     read-only unless apply is given (allowed by the policy's allow_ci_apply).
     An app can't read account settings, so a personal account gets a skip
-    line for each of them instead (REQ-021).
+    line for each of them instead (REQ-022).
 
     Args:
         pairs (list[tuple[str, str]]): (owner, installation token).
@@ -355,7 +355,7 @@ def confirm_installations(apis: list[tuple[str, Api]]) -> None:
 
     Confirms, before any other request, that each token is a GitHub App
     installation token: GitHub answers its installation's repo list only for
-    one (REQ-023).
+    one (REQ-024).
 
     Args:
         apis (list[tuple[str, callable]]): (owner, API function) per token.
@@ -568,7 +568,7 @@ def check_api() -> int:
 
     Compares GitHub's published REST API description and GraphQL schema with
     the committed snapshots, and logs every endpoint, field and input field
-    added or gone as a failed line (REQ-026).
+    added or gone as a failed line (REQ-027).
 
     Returns:
         int: 0 if they agree, 1 otherwise.
@@ -603,7 +603,7 @@ def update_api_snapshot() -> int:
     update_api_snapshot
 
     Rewrites the committed REST and GraphQL snapshots from GitHub's published
-    REST API description and GraphQL schema (REQ-027).
+    REST API description and GraphQL schema (REQ-028).
 
     Returns:
         int: 0 if they were rewritten, 1 otherwise.

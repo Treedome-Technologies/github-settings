@@ -45,7 +45,7 @@ class FakeApi:
 
 
 class VisibilityGuardTests(unittest.TestCase):
-    """REQ-034: The tool must never change visibility, however it's called."""
+    """REQ-035: The tool must never change visibility, however it's called."""
 
     def test_api_refuses_visibility_keys(self) -> None:
         api = github.make_api("t", writes=True)
@@ -680,7 +680,7 @@ class OutputTests(unittest.TestCase):
 
 
 class TokenTests(unittest.TestCase):
-    """REQ-032: The token is only ever typed at a terminal."""
+    """REQ-033: The token is only ever typed at a terminal."""
 
     def test_no_terminal_no_run(self) -> None:
         with (

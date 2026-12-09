@@ -1,4 +1,4 @@
-"""Requirement tests REQ-025..REQ-027 and REQ-031: watching GitHub's REST API
+"""Requirement tests REQ-026..REQ-028 and REQ-032: watching GitHub's REST API
 and GraphQL schema."""
 
 import copy
@@ -215,7 +215,7 @@ def live_run(gs: Harness, routes: dict[str, Any]) -> Run:
 
 
 def test_unknown_live_field_fails(gs: Harness) -> None:
-    """REQ-025: a field in a GitHub answer that the snapshot lacks fails the run."""
+    """REQ-026: a field in a GitHub answer that the snapshot lacks fails the run."""
     user = {"login": ME, "type": "User", "two_factor_authentication": True}
     assert not [t for _, t in api_lines(live_run(gs, {r"^/user$": user}))]
     r = live_run(gs, {r"^/user$": {**user, "zz_new_field": 1}})
@@ -226,7 +226,7 @@ def test_unknown_live_field_fails(gs: Harness) -> None:
 
 
 def test_known_and_extra_fields_pass(gs: Harness) -> None:
-    """REQ-025: snapshot fields and API_EXTRA_FIELDS entries don't fail the run."""
+    """REQ-026: snapshot fields and API_EXTRA_FIELDS entries don't fail the run."""
     extra = sorted(apicheck.API_EXTRA_FIELDS[REPO])[0]
     obj, _, key = extra.partition(".")
     known = apicheck.read_snapshot()["fields"]["/user"]
@@ -237,7 +237,7 @@ def test_known_and_extra_fields_pass(gs: Harness) -> None:
 
 
 def test_new_endpoints_answer_only_known_fields(gs: Harness) -> None:
-    """REQ-025: GitHub's real answer shapes of the settings the rescope added
+    """REQ-026: GitHub's real answer shapes of the settings the rescope added
     hold no field the snapshot lacks (the fake answers with them)."""
     fake = FakeGitHub()
     gs.wire(lambda token: fake)
@@ -246,7 +246,7 @@ def test_new_endpoints_answer_only_known_fields(gs: Harness) -> None:
 
 
 def test_check_api_equal_passes(gs: Harness) -> None:
-    """REQ-026: --check-api exits 0 when GitHub matches both snapshots."""
+    """REQ-027: --check-api exits 0 when GitHub matches both snapshots."""
     describe(gs, spec())
     r = gs.run(["--check-api"])
     assert r.rc == 0
@@ -255,7 +255,7 @@ def test_check_api_equal_passes(gs: Harness) -> None:
 
 
 def test_check_api_lists_every_difference(gs: Harness) -> None:
-    """REQ-026: added or gone endpoints and fields each fail with their own line."""
+    """REQ-027: added or gone endpoints and fields each fail with their own line."""
     path = describe(gs, spec())
     path.write_text(apicheck.snapshot_text(apicheck.build_snapshot(spec())))
     new = spec()
@@ -283,7 +283,7 @@ def for_apps(found: dict[str, Any], off: str | None = None) -> dict[str, Any]:
 
 
 def test_check_api_fails_when_app_availability_flips(gs: Harness) -> None:
-    """REQ-026: a watched read that GitHub's description newly marks unavailable
+    """REQ-027: a watched read that GitHub's description newly marks unavailable
     to GitHub Apps fails the check, naming the read."""
     path = describe(gs, for_apps(spec()))
     path.write_text(apicheck.snapshot_text(apicheck.build_snapshot(for_apps(spec()))))
@@ -341,7 +341,7 @@ def rich_world(owner: str) -> FakeGitHub:
 
 
 def test_ci_reads_only_what_apps_can_read(gs: Harness) -> None:
-    """REQ-021, REQ-026 (architecture.md → Snapshots): the daily check sends no
+    """REQ-022, REQ-027 (architecture.md → Snapshots): the daily check sends no
     request to a watched read that the committed REST snapshot marks unavailable
     to GitHub Apps. It relies on the snapshot's top-level "enabledForGitHubApps"
     object: one boolean per read, keyed like "fields" (the read's path
@@ -369,7 +369,7 @@ def test_ci_reads_only_what_apps_can_read(gs: Harness) -> None:
 
 
 def test_check_api_fails_when_download_fails(gs: Harness) -> None:
-    """REQ-026: a description that can't be downloaded fails the check."""
+    """REQ-027: a description that can't be downloaded fails the check."""
     describe(gs, OSError("down"))
     r = gs.run(["--check-api"])
     assert [m for m, _ in api_lines(r)].count("✘") == 1
@@ -377,7 +377,7 @@ def test_check_api_fails_when_download_fails(gs: Harness) -> None:
 
 
 def test_daily_check_runs_check_api() -> None:
-    """REQ-026: action.yml runs --check-api, even when the settings check
+    """REQ-027: action.yml runs --check-api, even when the settings check
     failed."""
     text = (ROOT / "action.yml").read_text(encoding="utf-8")
     steps = re.split(r"\n    - ", text.split("\n  steps:", 1)[1])
@@ -392,7 +392,7 @@ def test_daily_check_runs_check_api() -> None:
 
 
 def test_update_api_snapshot_rebuilds_it(gs: Harness) -> None:
-    """REQ-027: --update-api-snapshot writes the snapshot, which then compares equal."""
+    """REQ-028: --update-api-snapshot writes the snapshot, which then compares equal."""
     path = describe(gs, spec())
     assert gs.run(["--update-api-snapshot"]).rc == 0
     assert path.read_text() == apicheck.snapshot_text(apicheck.build_snapshot(spec()))
@@ -401,7 +401,7 @@ def test_update_api_snapshot_rebuilds_it(gs: Harness) -> None:
 
 
 def test_update_api_snapshot_keeps_it_when_download_fails(gs: Harness) -> None:
-    """REQ-027: a failed download leaves the snapshot alone and exits 1."""
+    """REQ-028: a failed download leaves the snapshot alone and exits 1."""
     path = describe(gs, OSError("down"))
     path.write_text("old")
     assert gs.run(["--update-api-snapshot"]).rc == 1
@@ -434,7 +434,7 @@ def body_spec(foo: list[str]) -> dict[str, Any]:
 
 
 def test_update_api_snapshot_writes_request_bodies(gs: Harness) -> None:
-    """REQ-026, REQ-027: the snapshot keeps each watched PUT/PATCH's body fields.
+    """REQ-027, REQ-028: the snapshot keeps each watched PUT/PATCH's body fields.
 
     Under "bodies": "METHOD /path" to the sorted top-level body properties; a
     watched PUT or PATCH without a body gets an empty list.
@@ -460,7 +460,7 @@ def test_update_api_snapshot_writes_request_bodies(gs: Harness) -> None:
 def test_check_api_fails_when_a_request_body_differs(
     gs: Harness, foo: list[str], change: str
 ) -> None:
-    """REQ-026: a body field added to or gone from a watched PUT fails the check."""
+    """REQ-027: a body field added to or gone from a watched PUT fails the check."""
     path = describe(gs, body_spec(["a", "b"]))
     assert gs.run(["--update-api-snapshot"]).rc == 0
     assert json.loads(path.read_text())["bodies"][f"PUT {REPO}/foo"] == ["a", "b"]
@@ -472,7 +472,7 @@ def test_check_api_fails_when_a_request_body_differs(
     assert r.rc == 1
 
 
-# REQ-026 ---------------------------------------------------------------------
+# REQ-027 ---------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -511,7 +511,7 @@ def test_check_api_fails_when_a_request_body_differs(
 def test_check_api_fails_when_the_graphql_schema_differs(
     gs: Harness, schema: str, field: str
 ) -> None:
-    """REQ-026: a field added to or gone from a watched GraphQL type, or a watched
+    """REQ-027: a field added to or gone from a watched GraphQL type, or a watched
     mutation's input, fails the daily check, naming it."""
     describe(gs, spec())
     describe(gs, spec(), schema)
@@ -521,7 +521,7 @@ def test_check_api_fails_when_the_graphql_schema_differs(
 
 
 def test_check_api_ignores_unwatched_graphql_types(gs: Harness) -> None:
-    """REQ-026: a change to a type nothing watches doesn't fail the check."""
+    """REQ-027: a change to a type nothing watches doesn't fail the check."""
     describe(gs, spec())
     describe(gs, spec(), changed("type", "Unwatched", add="zzOther: String"))
     r = gs.run(["--check-api"])
@@ -530,7 +530,7 @@ def test_check_api_ignores_unwatched_graphql_types(gs: Harness) -> None:
 
 
 def test_check_api_fails_when_the_schema_cant_be_downloaded(gs: Harness) -> None:
-    """REQ-026: a GraphQL schema that can't be downloaded fails the check."""
+    """REQ-027: a GraphQL schema that can't be downloaded fails the check."""
     describe(gs, spec())
     serve_schema(gs, OSError("down"))
     r = gs.run(["--check-api"])
@@ -538,11 +538,11 @@ def test_check_api_fails_when_the_schema_cant_be_downloaded(gs: Harness) -> None
     assert r.rc == 1
 
 
-# REQ-027 ---------------------------------------------------------------------
+# REQ-028 ---------------------------------------------------------------------
 
 
 def test_update_api_snapshot_rebuilds_the_graphql_snapshot(gs: Harness) -> None:
-    """REQ-027: --update-api-snapshot rebuilds the GraphQL snapshot as well, in
+    """REQ-028: --update-api-snapshot rebuilds the GraphQL snapshot as well, in
     its own file; afterwards the new schema compares equal and the old doesn't."""
     describe(gs, spec())
     new = changed("type", "Repository", add="zzNewRepoSetting: Boolean")
@@ -558,7 +558,7 @@ def test_update_api_snapshot_rebuilds_the_graphql_snapshot(gs: Harness) -> None:
 
 
 def test_schema_download_sends_no_token(gs: Harness) -> None:
-    """REQ-031: the GraphQL schema download carries no Authorization header."""
+    """REQ-032: the GraphQL schema download carries no Authorization header."""
     describe(gs, spec())
     sent = serve_schema(gs, sdl())
     gs.run(["--check-api"])
@@ -576,7 +576,7 @@ def test_schema_download_sends_no_token(gs: Harness) -> None:
     ],
 )
 def test_api_options_stand_alone(gs: Harness, argv: list[str]) -> None:
-    """REQ-026, REQ-027: the API options can't be combined with a settings run."""
+    """REQ-027, REQ-028: the API options can't be combined with a settings run."""
     describe(gs, spec())
     with pytest.raises(SystemExit) as e:
         cli.main(argv)
@@ -587,7 +587,7 @@ def test_api_options_stand_alone(gs: Harness, argv: list[str]) -> None:
 def test_download_sends_no_token_nowhere_else(
     gs: Harness, redirect: str | None
 ) -> None:
-    """REQ-031: the download has no Authorization and goes only to GitHub's raw host."""
+    """REQ-032: the download has no Authorization and goes only to GitHub's raw host."""
     body = json.dumps(spec()).encode()
 
     def respond(sent: list[Sent]) -> FakeResponse:
@@ -655,7 +655,7 @@ def answering(schema: dict[str, Any], **components: Any) -> dict[str, Any]:
 def test_snapshot_fields_follow_the_description(
     schema: dict[str, Any], components: dict[str, Any], fields: list[str]
 ) -> None:
-    """REQ-025, REQ-027: an answer's fields come from its schema, refs and all."""
+    """REQ-026, REQ-028: an answer's fields come from its schema, refs and all."""
     assert apicheck.answer_fields(answering(schema, **components), "/user") == fields
 
 
@@ -677,13 +677,13 @@ def test_snapshot_fields_follow_the_description(
 def test_bad_description_refused(
     schema: dict[str, Any], components: dict[str, Any]
 ) -> None:
-    """REQ-027: a remote, missing, looping or endless reference is refused."""
+    """REQ-028: a remote, missing, looping or endless reference is refused."""
     with pytest.raises(ValueError):
         apicheck.answer_fields(answering(schema, **components), "/user")
 
 
 def test_snapshot_needs_every_read(gs: Harness) -> None:
-    """REQ-027: a description missing a read the tool makes can't become a snapshot."""
+    """REQ-028: a description missing a read the tool makes can't become a snapshot."""
     broken = spec()
     del broken["paths"]["/user"]
     with pytest.raises(ValueError):
@@ -693,7 +693,7 @@ def test_snapshot_needs_every_read(gs: Harness) -> None:
 
 
 def test_copilot_spaces_writes_are_watched() -> None:
-    """REQ-026 (§2.4): Copilot Spaces' collaborators are a setting, so the
+    """REQ-027 (§2.4): Copilot Spaces' collaborators are a setting, so the
     copilot-spaces category is watched, unlike the data-only categories."""
     assert "copilot-spaces" not in apicheck.UNWATCHED_CATEGORIES
     who = "/orgs/{org}/copilot-spaces/{space_number}/collaborators"
@@ -708,7 +708,7 @@ def test_copilot_spaces_writes_are_watched() -> None:
 
 
 def test_watched_endpoints_only_writes_in_watched_places() -> None:
-    """REQ-026: watched endpoints are writes under repos, orgs and the account."""
+    """REQ-027: watched endpoints are writes under repos, orgs and the account."""
     paths = {
         f"{REPO}/a": write("put", "repos") | write("post", "repos") | get(["id"]),
         f"{REPO}/b": write("delete", "gists"),
@@ -732,13 +732,13 @@ def test_watched_endpoints_only_writes_in_watched_places() -> None:
     ],
 )
 def test_live_paths_match_their_templates(path: str, expected: str | None) -> None:
-    """REQ-025: a request path is checked against its own endpoint's fields."""
+    """REQ-026: a request path is checked against its own endpoint's fields."""
     templates = [REPO, f"{REPO}/hooks", f"{REPO}/{{x}}", f"{REPO}/contents/{{path}}"]
     assert apicheck.match(path, templates) == expected
 
 
 def test_live_answer_keys() -> None:
-    """REQ-025: live fields are an object's keys, nested ones, and every list item's."""
+    """REQ-026: live fields are an object's keys, nested ones, and every list item's."""
     answer = {"a": 1, "security_and_analysis": {"x": {}}}
     assert apicheck.answer_keys(answer) == {
         "a",
@@ -754,7 +754,7 @@ def test_live_answer_keys() -> None:
     [("/nothing/here", {"zz": 1}), ("/user", None), ("/user", [])],
 )
 def test_unwatched_or_empty_answers_ignored(path: str, answer: Any) -> None:
-    """REQ-025: paths the snapshot doesn't cover, and empty answers, add no fail."""
+    """REQ-026: paths the snapshot doesn't cover, and empty answers, add no fail."""
     apicheck.reset()
     apicheck.note_fields(path, answer)
     assert not apicheck.UNKNOWN
@@ -762,7 +762,7 @@ def test_unwatched_or_empty_answers_ignored(path: str, answer: Any) -> None:
 
 @pytest.mark.parametrize("body", [b"[1, 2]", b"x" * 64])
 def test_download_refuses_odd_or_huge_answers(gs: Harness, body: bytes) -> None:
-    """REQ-027: a description that isn't a JSON object, or is too large, is refused."""
+    """REQ-028: a description that isn't a JSON object, or is too large, is refused."""
     gs.mp.setattr(apicheck, "MAX_DESCRIPTION_BYTES", 32)
     gs.http(lambda sent: FakeResponse(200, {}, body))
     with pytest.raises(ValueError):
@@ -771,7 +771,7 @@ def test_download_refuses_odd_or_huge_answers(gs: Harness, body: bytes) -> None:
 
 @pytest.mark.parametrize("extra", [False, True])
 def test_unknown_field_alone_exits_1(gs: Harness, extra: bool) -> None:
-    """REQ-002, REQ-025: an unknown field as the only failing line still exits 1."""
+    """REQ-002, REQ-026: an unknown field as the only failing line still exits 1."""
     user = {**GOOD_USER, "zz_new_field": 1} if extra else GOOD_USER
     fake = FakeGitHub(repos={ME: []}, orgs=(), routes={r"^/user$": user})
     gs.wire(lambda token: fake)
@@ -782,7 +782,7 @@ def test_unknown_field_alone_exits_1(gs: Harness, extra: bool) -> None:
 
 
 def test_extra_field_excused_only_for_its_template(gs: Harness) -> None:
-    """REQ-025: an API_EXTRA_FIELDS entry for one endpoint doesn't excuse another."""
+    """REQ-026: an API_EXTRA_FIELDS entry for one endpoint doesn't excuse another."""
     (field,) = sorted(apicheck.API_EXTRA_FIELDS[REPO])[:1]
     obj, _, key = field.partition(".")
     org = {"login": "acme", obj: {key: {"status": "enabled"}}}
@@ -794,14 +794,14 @@ def test_extra_field_excused_only_for_its_template(gs: Harness) -> None:
 
 @pytest.mark.parametrize("order", [1, -1])
 def test_match_picks_most_specific_template(order: int) -> None:
-    """REQ-025: the template with the most literal segments wins, whatever the order."""
+    """REQ-026: the template with the most literal segments wins, whatever the order."""
     templates = [f"{REPO}/{{x}}", f"{REPO}/hooks", "/{a}/{b}/{c}/{d}", REPO][::order]
     assert apicheck.match("/repos/o/r/hooks?per_page=100", templates) == f"{REPO}/hooks"
     assert apicheck.match("/repos/o/r/keys", templates) == f"{REPO}/{{x}}"
 
 
 def test_watched_prefix_is_a_whole_segment() -> None:
-    """REQ-026: the /user prefix doesn't take in /users/... endpoints."""
+    """REQ-027: the /user prefix doesn't take in /users/... endpoints."""
     paths = {
         "/user/x": write("delete", "users"),
         "/users/{username}/x": write("delete", "users"),
@@ -833,7 +833,7 @@ def deep(n: int) -> dict[str, Any]:
 def test_malformed_description_fails_cleanly(
     gs: Harness, option: str, bad: dict[str, Any]
 ) -> None:
-    """REQ-026, REQ-027: a malformed description fails one line; the snapshot stays."""
+    """REQ-027, REQ-028: a malformed description fails one line; the snapshot stays."""
     path = describe(gs, bad)
     path.write_text("old")
     r = gs.run([option])
@@ -844,7 +844,7 @@ def test_malformed_description_fails_cleanly(
 
 @pytest.mark.parametrize("policy", [None, "not toml [", "skip_forks = 1\n"])
 def test_api_options_need_no_policy(gs: Harness, policy: str | None) -> None:
-    """REQ-028: --check-api and --update-api-snapshot run without a valid policy."""
+    """REQ-029: --check-api and --update-api-snapshot run without a valid policy."""
     path = gs.tmp / "policy.toml"
     if policy is None:
         path.unlink()

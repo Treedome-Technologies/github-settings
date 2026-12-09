@@ -227,5 +227,5 @@ def test_apply_one_repo_touches_nothing_else() -> None:
 
 
 def test_report_path_is_in_the_current_directory() -> None:
-    """REQ-036: the report is report.html in the current directory."""
+    """REQ-037: the report is report.html in the current directory."""
     assert cli.REPORT_PATH == "report.html"

@@ -270,7 +270,7 @@ RUN = {"app": False}
 
 # The X-OAuth-Scopes header of the first answer make_api got since this was
 # last cleared, None when it had none: GitHub names a classic token's scopes
-# there, and the terminal run checks them (REQ-032).
+# there, and the terminal run checks them (REQ-033).
 ANSWER_SCOPES: dict[str, str | None] = {}
 
 # Package types GitHub lists packages by.
