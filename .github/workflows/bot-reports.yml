@@ -13,6 +13,8 @@ jobs:
     if: github.event.workflow_run.event == 'pull_request'
     permissions:
       actions: read
+      checks: read
+      contents: read
       pull-requests: read
     uses: Treedome-Technologies/.github/.github/workflows/bot-reports-shared.yml@main
     secrets: inherit
