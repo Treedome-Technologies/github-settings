@@ -1,23 +1,14 @@
 version: 2
-# Every version update, pip and GitHub Actions, in one weekly pull request.
-multi-ecosystem-groups:
-  dependencies:
+# The actions pinned in action.yml, in one weekly pull request. The Python
+# dev tools are shared and bumped in nathanzm/.github.
+updates:
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
       interval: weekly
     assignees: [nathanzm]
-updates:
-  - package-ecosystem: pip
-    directory: /
-    multi-ecosystem-group: dependencies
-    patterns: ["*"]
-    # Also the tools' own dependencies pinned in requirements-dev.txt.
-    allow:
-      - dependency-type: all
-    cooldown:
-      default-days: 7
-  - package-ecosystem: github-actions
-    directory: /
-    multi-ecosystem-group: dependencies
-    patterns: ["*"]
+    groups:
+      dependencies:
+        patterns: ["*"]
     cooldown:
       default-days: 7
